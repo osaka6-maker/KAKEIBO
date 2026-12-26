@@ -973,15 +973,26 @@ export const isShoppingListTodo = (todo) => {
 };
 
 /**
- * Cross-checks shopping list items against past expenses so Mocchi can warn about
- * duplicate purchases ("〇〇は△月×日に□□で買ってるけど重複してない？") or question necessity.
+ * Cross-checks shopping list items against past non-dining purchases so Mocchi avoids
+ * confusing eating out ("外食でパスタ") with buying groceries ("パスタを買う").
  */
-export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = []) => {
+export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = [], categories = []) => {
   const shoppingTodos = (todoList || []).filter((t) => t && t.text && isShoppingListTodo(t));
   if (shoppingTodos.length === 0) return [];
 
+  const diningCatIds = new Set(
+    (categories || [])
+      .filter((c) => /外食|コンビニ|交際|カフェ/.test(String(c.name || '')))
+      .map((c) => String(c.id))
+  );
+
   const pastExpenses = (allExpenses || [])
-    .filter((e) => e && !e.is_deleted && e.type !== 'fixed' && e.type !== 'income' && e.date)
+    .filter((e) => {
+      if (!e || e.is_deleted || e.type === 'fixed' || e.type === 'income' || !e.date) return false;
+      // Exclude restaurant/cafe/convenience-store dining from grocery/item duplicate checks
+      if (diningCatIds.has(String(e.categoryId ?? ''))) return false;
+      return true;
+    })
     .sort((a, b) => parseLocalDate(b.date) - parseLocalDate(a.date));
 
   const cleanLabel = (str) =>
@@ -1000,14 +1011,14 @@ export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = []) => {
     for (const exp of pastExpenses) {
       const expText = cleanLabel(exp.memo || exp.merchant || '');
       const normExp = normalizeMerchantKey(expText);
-      if (normExp.length < 2) continue;
+      if (normExp.length < 3) continue;
 
       let score = 0;
       if (normTodo === normExp) {
         score = 1.0;
-      } else if (normTodo.length >= 2 && normExp.length >= 2 && (normExp.includes(normTodo) || normTodo.includes(normExp))) {
+      } else if (normTodo.length >= 3 && (normExp.includes(normTodo) || normTodo.includes(normExp))) {
         score = 0.85;
-      } else if (normTodo.length >= 3 && normExp.length >= 3) {
+      } else if (normTodo.length >= 4 && normExp.length >= 4) {
         score = bigramSimilarity(normTodo, normExp);
       }
 
@@ -1018,7 +1029,7 @@ export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = []) => {
       }
     }
 
-    if (bestExp && bestScore >= 0.42) {
+    if (bestExp && bestScore >= 0.72) {
       const d = parseLocalDate(bestExp.exp.date);
       const shopPart = bestExp.expText && bestExp.expText !== todoText ? `「${bestExp.expText.slice(0, 14)}」で` : '';
       insights.push({
@@ -1035,7 +1046,7 @@ export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = []) => {
         type: 'question',
         todoId: todo.id,
         todoText,
-        message: `「${todoText}」って本当に今必要かな？1日寝かせてみない？`
+        message: `「${todoText}」って本当に今必要かな？`
       });
     }
   });
@@ -1046,7 +1057,7 @@ export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = []) => {
 /**
  * Builds a rich, varied pool of live situational remarks for Mocchi so every reload/open feels fresh.
  */
-export const buildMocchiRemarkPool = ({ summary, calData, todoList = [], now = new Date() }) => {
+export const buildMocchiRemarkPool = ({ summary, calData, todoList = [], categories = [], now = new Date() }) => {
   const pool = [];
   const {
     daysInfo,
@@ -1059,11 +1070,11 @@ export const buildMocchiRemarkPool = ({ summary, calData, todoList = [], now = n
     allExpenses
   } = summary;
 
-  // 1. Shopping list duplicate & necessity checks (highest priority personal touch!)
-  const todoInsights = analyzeTodoAgainstHistory(todoList, allExpenses);
-  todoInsights.slice(0, 4).forEach((ins) => {
+  // 1. Shopping list duplicate & gentle checks (at most 1-2 entries so it doesn't dominate)
+  const todoInsights = analyzeTodoAgainstHistory(todoList, allExpenses, categories);
+  todoInsights.slice(0, 2).forEach((ins) => {
     pool.push({
-      mood: ins.type === 'duplicate' ? 'strict' : 'thinking',
+      mood: ins.type === 'duplicate' ? 'thinking' : 'normal',
       text: ins.message
     });
   });

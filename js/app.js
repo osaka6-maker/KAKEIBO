@@ -96,8 +96,25 @@ let isGasSyncing = false;
 let isTodoistSyncing = false;
 let lastWidgetSyncHash = '';
 let currentMocchiComment = null;
+let mocchiBubbleVisible = true;
+let mocchiAutoHideTimer = null;
 
 const LAST_MOCCHI_LINE_KEY = 'kakeibo_last_mocchi_line';
+
+const scheduleMocchiBubbleAutoHide = () => {
+  if (mocchiAutoHideTimer) clearTimeout(mocchiAutoHideTimer);
+  mocchiAutoHideTimer = setTimeout(() => {
+    if (aiState.isLoading || aiState.isRecording || aiState.result) return;
+    mocchiBubbleVisible = false;
+    const el = document.getElementById('mocchi-bubble-wrap');
+    if (el) {
+      el.style.opacity = '0';
+      setTimeout(() => {
+        if (!mocchiBubbleVisible && activeTab === 'home') updateView();
+      }, 450);
+    }
+  }, 7000);
+};
 
 const refreshMocchiComment = (summaryOverride = null) => {
   if (!appData) return;
@@ -112,6 +129,7 @@ const refreshMocchiComment = (summaryOverride = null) => {
     summary,
     calData,
     todoList: appData.todoList || [],
+    categories: appData.categories || [],
     now: new Date()
   });
   let prev = currentMocchiComment?.text || '';
@@ -122,6 +140,8 @@ const refreshMocchiComment = (summaryOverride = null) => {
   }
   const picked = pickFreshMocchiRemark({ pool, previousLine: prev });
   currentMocchiComment = picked;
+  mocchiBubbleVisible = true;
+  scheduleMocchiBubbleAutoHide();
   try {
     localStorage.setItem(LAST_MOCCHI_LINE_KEY, picked.text);
   } catch {
@@ -639,99 +659,102 @@ const renderQuickAddSheetHTML = () => {
 
   return `
     <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] flex items-end justify-center z-50">
-      <article class="bg-white w-full max-w-md rounded-t-3xl p-5 pb-safe shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
-        <header class="flex items-center justify-between">
+      <article class="bg-white w-full max-w-md rounded-t-3xl shadow-2xl h-[84dvh] max-h-[680px] flex flex-col overflow-hidden">
+        <header class="px-5 pt-5 pb-3 flex items-center justify-between shrink-0">
           <h3 class="text-lg font-bold text-[#111827]">収支を記録</h3>
           <button type="button" id="close-quick-add-btn" class="p-2 text-[#9CA3AF] hover:text-[#111827]" aria-label="閉じる">
             <i data-lucide="x" class="w-5 h-5"></i>
           </button>
         </header>
 
-        <form id="quick-add-form" class="space-y-4">
-          <!-- High-Contrast Expense / Income Segmented Switch -->
-          <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
-            <button type="button" class="qa-type-btn py-3 rounded-xl text-base font-bold transition-all ${
-              quickAddState.type === 'expense'
-                ? 'bg-[#0A6C3B] text-white shadow-sm'
-                : 'text-[#6B7280] hover:text-[#111827]'
-            }" data-type="expense">支出</button>
-            <button type="button" class="qa-type-btn py-3 rounded-xl text-base font-bold transition-all ${
-              quickAddState.type === 'income'
-                ? 'bg-[#2563EB] text-white shadow-sm'
-                : 'text-[#6B7280] hover:text-[#111827]'
-            }" data-type="income">収入</button>
-          </div>
-
-          <!-- Big Clean Numeric Input -->
-          <div class="relative">
-            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF] text-2xl font-bold num">¥</span>
-            <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-[#F7F8FA] rounded-2xl text-3xl font-bold text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required />
-          </div>
-
-          <!-- Full-Color Thumb-Friendly Category Picker -->
-          <div>
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-semibold text-[#6B7280]">カテゴリを選択</span>
-              <span class="text-xs font-bold ${selectedCatObj ? 'text-[#0A6C3B]' : 'text-[#9CA3AF]'}">
-                ${selectedCatObj ? `選択中：${escapeHTML(selectedCatObj.name)}` : 'タップして選択'}
-              </span>
+        <form id="quick-add-form" class="flex-1 flex flex-col min-h-0">
+          <!-- Fixed Top Controls: Expense/Income + Amount (Zero jump when switching!) -->
+          <div class="px-5 space-y-3.5 shrink-0">
+            <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
+              <button type="button" class="qa-type-btn py-3 rounded-xl text-base font-bold transition-all ${
+                quickAddState.type === 'expense'
+                  ? 'bg-[#0A6C3B] text-white shadow-sm'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }" data-type="expense">支出</button>
+              <button type="button" class="qa-type-btn py-3 rounded-xl text-base font-bold transition-all ${
+                quickAddState.type === 'income'
+                  ? 'bg-[#2563EB] text-white shadow-sm'
+                  : 'text-[#6B7280] hover:text-[#111827]'
+              }" data-type="income">収入</button>
             </div>
-            <div class="grid grid-cols-3 gap-2">${catGridHTML}</div>
+
+            <div class="relative">
+              <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF] text-2xl font-bold num">¥</span>
+              <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-[#F7F8FA] rounded-2xl text-3xl font-bold text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required />
+            </div>
           </div>
 
-          ${
-            quickAddState.type === 'expense'
-              ? `<div class="space-y-3">
-                  <!-- Big Thumb-Friendly Small-Treat 2-Way Selector -->
-                  <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
-                    <button type="button" class="qa-treat-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
-                      !quickAddState.isSmallTreat
-                        ? 'bg-[#111827] text-white shadow-sm'
-                        : 'text-[#6B7280] hover:text-[#111827]'
-                    }" data-treat="0">
-                      <span>ふつうの支出</span>
-                    </button>
-                    <button type="button" class="qa-treat-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
-                      quickAddState.isSmallTreat
-                        ? 'bg-red-600 text-white shadow-sm'
-                        : 'text-[#6B7280] hover:text-red-600'
-                    }" data-treat="1">
-                      <i data-lucide="flame" class="w-4 h-4 pointer-events-none"></i>
-                      <span>小さな贅沢</span>
-                    </button>
-                  </div>
+          <!-- Flexible Middle Area: Categories + Options (Constant outer sheet height!) -->
+          <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-semibold text-[#6B7280]">カテゴリを選択</span>
+                <span class="text-xs font-bold ${selectedCatObj ? 'text-[#0A6C3B]' : 'text-[#9CA3AF]'}">
+                  ${selectedCatObj ? `選択中：${escapeHTML(selectedCatObj.name)}` : 'タップして選択'}
+                </span>
+              </div>
+              <div class="grid grid-cols-3 gap-2">${catGridHTML}</div>
+            </div>
 
-                  <!-- Crystal-Clear 2-Option Payment Method Segmented Selector (Credit Card Default!) -->
-                  <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
-                    <button type="button" class="qa-payment-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
-                      quickAddState.paymentMethod === 'card'
-                        ? 'bg-[#111827] text-white shadow-sm'
-                        : 'text-[#6B7280] hover:text-[#111827]'
-                    }" data-method="card">
-                      <i data-lucide="credit-card" class="w-4 h-4 pointer-events-none"></i>
-                      <span>クレジット</span>
-                    </button>
-                    <button type="button" class="qa-payment-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
-                      quickAddState.paymentMethod === 'cash'
-                        ? 'bg-[#111827] text-white shadow-sm'
-                        : 'text-[#6B7280] hover:text-[#111827]'
-                    }" data-method="cash">
-                      <i data-lucide="banknote" class="w-4 h-4 pointer-events-none"></i>
-                      <span>現金・その他</span>
-                    </button>
-                  </div>
-                </div>`
-              : ''
-          }
+            ${
+              quickAddState.type === 'expense'
+                ? `<div class="space-y-3">
+                    <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
+                      <button type="button" class="qa-treat-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        !quickAddState.isSmallTreat
+                          ? 'bg-[#111827] text-white shadow-sm'
+                          : 'text-[#6B7280] hover:text-[#111827]'
+                      }" data-treat="0">
+                        <span>ふつうの支出</span>
+                      </button>
+                      <button type="button" class="qa-treat-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        quickAddState.isSmallTreat
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : 'text-[#6B7280] hover:text-red-600'
+                      }" data-treat="1">
+                        <i data-lucide="flame" class="w-4 h-4 pointer-events-none"></i>
+                        <span>小さな贅沢</span>
+                      </button>
+                    </div>
 
-          <div class="grid grid-cols-12 gap-2.5">
-            <input type="date" id="qa-date" value="${escapeHTML(quickAddState.date)}" class="col-span-5 p-3.5 bg-[#F7F8FA] rounded-xl text-sm font-medium text-[#111827]" required />
-            <input type="text" id="qa-memo" placeholder="店名・メモ（任意）" class="col-span-7 p-3.5 bg-[#F7F8FA] rounded-xl text-sm text-[#111827]" />
+                    <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
+                      <button type="button" class="qa-payment-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        quickAddState.paymentMethod === 'card'
+                          ? 'bg-[#111827] text-white shadow-sm'
+                          : 'text-[#6B7280] hover:text-[#111827]'
+                      }" data-method="card">
+                        <i data-lucide="credit-card" class="w-4 h-4 pointer-events-none"></i>
+                        <span>クレジット</span>
+                      </button>
+                      <button type="button" class="qa-payment-btn py-3 px-2 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        quickAddState.paymentMethod === 'cash'
+                          ? 'bg-[#111827] text-white shadow-sm'
+                          : 'text-[#6B7280] hover:text-[#111827]'
+                      }" data-method="cash">
+                        <i data-lucide="banknote" class="w-4 h-4 pointer-events-none"></i>
+                        <span>現金・その他</span>
+                      </button>
+                    </div>
+                  </div>`
+                : ''
+            }
           </div>
 
-          <button type="submit" class="w-full h-14 bg-[#0A6C3B] hover:bg-[#07532D] text-white font-bold text-base rounded-2xl shadow-sm transition-colors">
-            記録を保存する
-          </button>
+          <!-- Pinned Bottom Controls: Date, Memo & Save Button (Never moves!) -->
+          <div class="px-5 pt-3 pb-safe border-t border-[#F1F3F5] bg-white space-y-3 shrink-0">
+            <div class="grid grid-cols-12 gap-2.5">
+              <input type="date" id="qa-date" value="${escapeHTML(quickAddState.date)}" class="col-span-5 p-3.5 bg-[#F7F8FA] rounded-xl text-sm font-medium text-[#111827]" required />
+              <input type="text" id="qa-memo" placeholder="店名・メモ（任意）" class="col-span-7 p-3.5 bg-[#F7F8FA] rounded-xl text-sm text-[#111827]" />
+            </div>
+            <button type="submit" class="w-full h-14 ${quickAddState.type === 'income' ? 'bg-[#2563EB] hover:bg-[#1D4ED8]' : 'bg-[#0A6C3B] hover:bg-[#07532D]'} text-white font-bold text-base rounded-2xl shadow-sm transition-colors">
+              記録を保存する
+            </button>
+          </div>
         </form>
       </article>
     </div>`;
@@ -1159,7 +1182,8 @@ const updateView = () => {
         gasConfigured: Boolean(getGasWebAppUrl(appData)),
         calendarEvents,
         getCategoryName,
-        mocchiComment: currentMocchiComment
+        mocchiComment: currentMocchiComment,
+        mocchiBubbleVisible
       });
     } else if (activeTab === 'calendar') {
       activeEl.innerHTML = renderCalendarHTML({
@@ -1276,7 +1300,13 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  if (e.target.closest('#mocchi-refresh-comment-btn')) {
+  if (e.target.closest('#mocchi-dismiss-btn')) {
+    if (mocchiAutoHideTimer) clearTimeout(mocchiAutoHideTimer);
+    mocchiBubbleVisible = false;
+    updateView();
+    return;
+  }
+  if (e.target.closest('#mocchi-refresh-comment-btn') || e.target.closest('#mocchi-tap-btn')) {
     refreshMocchiComment();
     updateView();
     return;

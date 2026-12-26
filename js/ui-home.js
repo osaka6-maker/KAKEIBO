@@ -31,7 +31,8 @@ export const renderHomeHTML = ({
   gasConfigured,
   calendarEvents = [],
   getCategoryName,
-  mocchiComment = null
+  mocchiComment = null,
+  mocchiBubbleVisible = true
 }) => {
   const {
     cycle,
@@ -292,15 +293,28 @@ export const renderHomeHTML = ({
         </div>
       </div>
 
-      <!-- Floating Mocchi + Tappable Crisp White Speech Bubble -->
-      <button type="button" id="mocchi-refresh-comment-btn" class="mt-3.5 w-full flex items-center gap-3 text-left group focus:outline-none">
-        <div class="mocchi-bubble flex-1 min-w-0 bg-white/95 group-hover:bg-white rounded-2xl px-4 py-2.5 shadow-xs transition-colors">
-          <p class="text-xs font-semibold leading-relaxed text-[#1F2937]">${escapeHTML(mocchiLine)}</p>
-        </div>
-        <div class="shrink-0 transition-transform group-active:scale-90">
+      <!-- Floating Mocchi + Auto-Fading / Dismissible Speech Bubble (Never Naggy!) -->
+      <div class="mt-3 flex items-center justify-end gap-3 min-h-[72px]">
+        ${
+          mocchiBubbleVisible || isLoading || isRecording || result
+            ? `<div id="mocchi-bubble-wrap" class="mocchi-bubble flex-1 min-w-0 bg-white/95 rounded-2xl pl-3.5 pr-2 py-2 shadow-xs flex items-center gap-1.5 transition-opacity duration-500">
+                <button type="button" id="mocchi-refresh-comment-btn" class="flex-1 text-left focus:outline-none">
+                  <p class="text-xs font-semibold leading-relaxed text-[#1F2937]">${escapeHTML(mocchiLine)}</p>
+                </button>
+                ${
+                  !isLoading && !isRecording && !result
+                    ? `<button type="button" id="mocchi-dismiss-btn" class="p-1 text-[#9CA3AF] hover:text-[#4B5563] shrink-0" aria-label="吹き出しを閉じる">
+                        <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+                      </button>`
+                    : ''
+                }
+              </div>`
+            : `<div class="flex-1"></div>`
+        }
+        <button type="button" id="mocchi-tap-btn" class="shrink-0 transition-transform active:scale-90 focus:outline-none" aria-label="もっちのひとことを見る">
           ${renderMascotSVG(mascotMood, 'w-16 h-[74px]')}
-        </div>
-      </button>
+        </button>
+      </div>
 
       <!-- Thin Crisp Progress Bar -->
       <div class="mt-3.5 bg-black/20 rounded-full h-1.5 overflow-hidden">
