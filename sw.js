@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-v2-shell-v18';
+const CACHE_NAME = 'kakeibo-v2-shell-v19';
 const SHELL_ASSETS = [
   './',
   './index.html',

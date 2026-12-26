@@ -156,6 +156,13 @@ const yearlyState = {
   subTab: 'trend'
 };
 
+const bonusUiState = {
+  isRecording: false,
+  isLoading: false,
+  draftWishes: null,
+  recognition: null
+};
+
 const quickAddState = {
   isOpen: false,
   type: 'expense',
@@ -1293,7 +1300,13 @@ const updateView = () => {
     } else if (activeTab === 'history') {
       activeEl.innerHTML = renderHistoryHTML({ appData, summary, showMoMDiff, getCategoryName });
     } else if (activeTab === 'yearly') {
-      activeEl.innerHTML = renderYearlyHTML({ appData, summary, yearlyState, includeFixedCostsInChart });
+      activeEl.innerHTML = renderYearlyHTML({
+        appData,
+        summary,
+        yearlyState,
+        includeFixedCostsInChart,
+        bonusUiState
+      });
     } else if (activeTab === 'todo') {
       activeEl.innerHTML = renderTodoHTML({
         appData,
@@ -1350,6 +1363,46 @@ const runManualSync = async () => {
     isGasSyncing = false;
     updateView();
   }
+};
+
+const executeBonusPlanGeneration = async ({ bonusAmount, wishes, mode }) => {
+  if (bonusAmount <= 0) {
+    showAlert('ボーナスの手取り額を入力してください。');
+    return;
+  }
+  const summary = getCurrentSummary();
+  const furusato = computeFurusatoLimit2026({
+    salaryRecords: appData.v2Settings.salaryRecords || [],
+    targetYear: yearlyState.year,
+    furusatoConfig: appData.v2Settings.furusatoConfig || {},
+    fixedCosts: appData.fixedCosts || [],
+    allExpenses: summary.allExpenses || [],
+    specialTransactions: appData.specialTransactions || []
+  });
+
+  if (mode === 'ai' && getGasWebAppUrl(appData)) {
+    bonusUiState.isLoading = true;
+    bonusUiState.draftWishes = wishes;
+    updateView();
+    try {
+      const aiPlan = await askMocchiBonusPlan({ appData, summary, furusato, bonusAmount, wishes });
+      appData.v2Settings.bonusPlan = { ...aiPlan, wishes, updatedAt: new Date().toISOString() };
+      bonusUiState.draftWishes = null;
+      await saveData();
+    } catch (err) {
+      showAlert(err.message || 'もっちAIの提案取得に失敗しました。おすすめ自動配分を使えます。');
+    } finally {
+      bonusUiState.isLoading = false;
+      updateView();
+    }
+    return;
+  }
+
+  const plan = buildDefaultBonusPlan({ bonusAmount, summary, furusato });
+  appData.v2Settings.bonusPlan = { ...plan, wishes, updatedAt: new Date().toISOString() };
+  bonusUiState.draftWishes = null;
+  await saveData();
+  updateView();
 };
 
 const runMocchiConsultation = async () => {
@@ -2019,6 +2072,155 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
+  // Bonus Voice Consultation (1st tap = start continuous listening, 2nd tap = stop & auto-run AI allocation!)
+  if (e.target.closest('#bonus-voice-btn')) {
+    if (bonusUiState.isLoading) return;
+    if (bonusUiState.isRecording) {
+      bonusUiState.isRecording = false;
+      bonusUiState.recognition?.stop();
+      updateView();
+      return;
+    }
+    const currentAmt = parseInt(document.getElementById('bonus-plan-amount')?.value, 10) || 200000;
+    bonusUiState.isRecording = true;
+    bonusUiState.draftWishes = '';
+    updateView();
+    bonusUiState.recognition = startVoiceRecognition({
+      onInterim: (text) => {
+        bonusUiState.draftWishes = text;
+        const ta = document.getElementById('bonus-plan-wishes');
+        if (ta) ta.value = text;
+      },
+      onError: (msg) => {
+        bonusUiState.isRecording = false;
+        bonusUiState.recognition = null;
+        showAlert(msg);
+        updateView();
+      },
+      onFinished: (fullText, hadError) => {
+        bonusUiState.isRecording = false;
+        bonusUiState.recognition = null;
+        if (fullText) bonusUiState.draftWishes = fullText;
+        if (!hadError && (bonusUiState.draftWishes || '').trim()) {
+          const amtEl = document.getElementById('bonus-plan-amount');
+          const finalAmt = parseInt(amtEl?.value, 10) || currentAmt;
+          executeBonusPlanGeneration({
+            bonusAmount: finalAmt,
+            wishes: bonusUiState.draftWishes.trim(),
+            mode: 'ai'
+          });
+        } else {
+          updateView();
+        }
+      }
+    });
+    if (!bonusUiState.recognition) {
+      bonusUiState.isRecording = false;
+      updateView();
+    }
+    return;
+  }
+
+  // Push Bonus Plan items as actionable tasks into KAKEIBO & Todoist!
+  if (e.target.closest('#bonus-push-todoist-btn')) {
+    const plan = appData.v2Settings.bonusPlan;
+    const targets = (plan?.items || []).filter((it) => !it.done && Number(it.amount) > 0);
+    if (!targets.length) {
+      showAlert('未完了の配分枠がありません。');
+      return;
+    }
+    let createdCount = 0;
+    let todoistCount = 0;
+    for (const it of targets) {
+      const taskText = `【ボーナス】${it.name}（${formatCurrency(it.amount)}）`;
+      const exists = appData.todoList.some((t) => t.text === taskText);
+      if (exists) continue;
+      const newTodo = {
+        id: generateUUID(),
+        text: taskText,
+        dueString: '',
+        todoistId: '',
+        tags: [SHOPPING_TAG]
+      };
+      appData.todoList.push(newTodo);
+      createdCount++;
+      if (getGasWebAppUrl(appData)) {
+        try {
+          const res = await todoistAddTask(appData, { content: taskText, labels: [SHOPPING_TAG] });
+          if (res.todoistId) {
+            newTodo.todoistId = String(res.todoistId);
+            todoistCount++;
+          }
+        } catch {
+          // Keep locally for later sync
+        }
+      }
+    }
+    if (createdCount > 0) await saveData();
+    showAlert(
+      createdCount > 0
+        ? `リストへ ${createdCount}件の実行タスクを登録しました${todoistCount > 0 ? `（Todoistにも ${todoistCount}件連携済）` : ''}。`
+        : 'すべての項目はすでにリストへ登録済みです。'
+    );
+    updateView();
+    return;
+  }
+
+  // Apply Bonus Plan to Special Expenses & Furusato Tracker!
+  if (e.target.closest('#bonus-apply-kakeibo-btn')) {
+    const plan = appData.v2Settings.bonusPlan;
+    const items = plan?.items || [];
+    if (!items.length) return;
+
+    const now = new Date();
+    const targetY = yearlyState.year;
+    const targetM = now.getMonth() + 1;
+    let addedSpecial = 0;
+    let updatedFurusato = false;
+
+    items.forEach((it) => {
+      const amt = Number(it.amount) || 0;
+      if (amt <= 0) return;
+      const name = String(it.name || '');
+      if (name.includes('ふるさと納税')) {
+        if (!appData.v2Settings.furusatoConfig) {
+          appData.v2Settings.furusatoConfig = { estimatedAnnualBonus: 0, otherDeductions: 0, donatedThisYear: 0 };
+        }
+        if (Number(appData.v2Settings.furusatoConfig.donatedThisYear) < amt) {
+          appData.v2Settings.furusatoConfig.donatedThisYear = amt;
+          updatedFurusato = true;
+        }
+      }
+      // Register spending/allocation plans (skip pure savings transfers) as special expense plans
+      if (!/貯蓄|防衛|投資|NISA|クッション/.test(name)) {
+        const title = `ボーナス：${name}`;
+        const dup = (appData.specialTransactions || []).some(
+          (s) => Number(s.year) === targetY && s.name === title && Number(s.amount) === amt
+        );
+        if (!dup) {
+          appData.specialTransactions.push({
+            id: generateUUID(),
+            year: targetY,
+            month: targetM,
+            type: 'expense',
+            name: title,
+            amount: amt,
+            memo: it.note || 'ボーナス割り振りから自動登録'
+          });
+          addedSpecial++;
+        }
+      }
+    });
+
+    if (addedSpecial > 0 || updatedFurusato) await saveData();
+    const msgs = [];
+    if (addedSpecial > 0) msgs.push(`${targetY}年の特別支出へ ${addedSpecial}件を登録しました`);
+    if (updatedFurusato) msgs.push('ふるさと納税の寄付予定額へ反映しました');
+    showAlert(msgs.length ? msgs.join('\n') : 'すでに反映済みです。');
+    updateView();
+    return;
+  }
+
   // Bonus Allocation Plan Item Controls
   const editBonusItemBtn = e.target.closest('.edit-bonus-item-btn');
   if (editBonusItemBtn) {
@@ -2213,42 +2415,7 @@ document.body.addEventListener('submit', async (e) => {
     const bonusAmount = parseInt(document.getElementById('bonus-plan-amount')?.value, 10) || 0;
     const wishes = document.getElementById('bonus-plan-wishes')?.value?.trim() || '';
     const mode = e.submitter?.dataset?.mode || 'quick';
-    if (bonusAmount <= 0) {
-      showAlert('ボーナスの手取り額を入力してください。');
-      return;
-    }
-    const summary = getCurrentSummary();
-    const furusato = computeFurusatoLimit2026({
-      salaryRecords: appData.v2Settings.salaryRecords || [],
-      targetYear: yearlyState.year,
-      furusatoConfig: appData.v2Settings.furusatoConfig || {},
-      fixedCosts: appData.fixedCosts || [],
-      allExpenses: summary.allExpenses || [],
-      specialTransactions: appData.specialTransactions || []
-    });
-
-    if (mode === 'ai' && getGasWebAppUrl(appData)) {
-      const btn = e.submitter;
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'もっちが作戦立案中...';
-      }
-      try {
-        const aiPlan = await askMocchiBonusPlan({ appData, summary, furusato, bonusAmount, wishes });
-        appData.v2Settings.bonusPlan = { ...aiPlan, wishes, updatedAt: new Date().toISOString() };
-        await saveData();
-        updateView();
-      } catch (err) {
-        showAlert(err.message || 'もっちAIの提案取得に失敗しました。おすすめ自動配分を使えます。');
-        updateView();
-      }
-      return;
-    }
-
-    const plan = buildDefaultBonusPlan({ bonusAmount, summary, furusato });
-    appData.v2Settings.bonusPlan = { ...plan, wishes, updatedAt: new Date().toISOString() };
-    await saveData();
-    updateView();
+    await executeBonusPlanGeneration({ bonusAmount, wishes, mode });
     return;
   }
 

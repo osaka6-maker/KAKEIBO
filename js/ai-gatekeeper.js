@@ -323,6 +323,14 @@ export const askAiGatekeeper = async ({
   imageMimeType
 }) => {
   const context = buildAiContext(summary);
+  // Include active Bonus Allocation Plan so Mocchi knows the user's guilt-free reward cap & savings plan!
+  const bPlan = appData?.v2Settings?.bonusPlan;
+  if (bPlan && Array.isArray(bPlan.items) && bPlan.items.length > 0) {
+    context.bonusPlan = {
+      totalAmount: bPlan.totalAmount,
+      items: bPlan.items.map((it) => ({ name: it.name, amount: it.amount, done: Boolean(it.done) }))
+    };
+  }
   if (!getGasWebAppUrl(appData)) {
     return buildLocalCriticalFallback({
       question: photoTag ? `[${photoTag}] ${question}` : question,
