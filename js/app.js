@@ -124,6 +124,7 @@ const modalState = {
   confirm: { isOpen: false, message: '', onConfirm: null },
   alert: { isOpen: false, message: '' },
   editExp: { isOpen: false, expId: null, source: 'manual' },
+  editCalEvent: { isOpen: false, eventId: null },
   editSpecial: { isOpen: false, stId: null },
   deleteCat: { isOpen: false, catId: null },
   importCsv: { isOpen: false, items: [], filter: 'new' },
@@ -382,7 +383,7 @@ const renderNavHTML = () => {
         return `
           <div class="w-1/5 flex items-end justify-center relative -mb-2">
             <button type="button" id="nav-quick-add-btn" class="nav-dome-btn bg-[#0b6e4f] hover:bg-[#07503a] active:scale-95 text-white flex items-center justify-center transition-transform" aria-label="収支を記録">
-              <i data-lucide="plus" class="w-7 h-7 stroke-[2.7]"></i>
+              <i data-lucide="plus" class="w-8 h-8 stroke-[2.8]"></i>
             </button>
           </div>`;
       }
@@ -708,6 +709,51 @@ const renderModals = () => {
       </div>`;
   }
 
+  if (modalState.editCalEvent.isOpen) {
+    const ev = calendarEvents.find((c) => String(c.id) === String(modalState.editCalEvent.eventId));
+    if (ev) {
+      const presets = [0, 3000, 5000, 10000];
+      html += `
+        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-end sm:items-center justify-center z-50 sm:p-4">
+          <article class="bg-white rounded-t-3xl sm:rounded-2xl p-5 pb-safe w-full max-w-sm shadow-2xl space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-bold text-amber-800">${escapeHTML(ev.date)} の出費予定</div>
+                <h3 class="font-bold text-lg text-slate-900 truncate mt-0.5">${escapeHTML(ev.title)}</h3>
+              </div>
+              <button type="button" id="close-edit-cal-btn" class="p-1.5 text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form id="edit-cal-event-form" class="space-y-3.5">
+              <input type="hidden" id="edit-cal-id" value="${escapeHTML(ev.id)}">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">見込み金額（円）</label>
+                <div class="relative">
+                  <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xl font-bold">¥</span>
+                  <input type="number" id="edit-cal-amount" inputmode="numeric" min="0" value="${escapeHTML(ev.estimatedAmount || 0)}" class="num w-full pl-9 pr-3 py-3 border border-slate-300 rounded-xl text-2xl font-bold bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0b6e4f]" required>
+                </div>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5">
+                ${presets
+                  .map(
+                    (amt) =>
+                      `<button type="button" class="cal-preset-btn py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 num" data-amt="${amt}">${formatCurrency(amt)}</button>`
+                  )
+                  .join('')}
+              </div>
+              <label class="flex items-center gap-2.5 text-sm font-bold text-slate-800 pt-0.5">
+                <input type="checkbox" id="edit-cal-included" class="w-4 h-4 rounded text-[#0b6e4f]" ${ev.included !== false ? 'checked' : ''}>
+                <span>残高から差し引く（予定出費に含める）</span>
+              </label>
+              <div class="flex gap-2.5 pt-1">
+                <button type="button" id="cancel-edit-cal-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm text-slate-700">キャンセル</button>
+                <button type="submit" class="flex-1 bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">保存する</button>
+              </div>
+            </form>
+          </article>
+        </div>`;
+    }
+  }
+
   if (modalState.editExp.isOpen) {
     const sourceList = modalState.editExp.source === 'gmail_visa' ? autoExpenses : appData.expenses;
     const exp = sourceList.find((e) => String(e.id) === String(modalState.editExp.expId));
@@ -836,7 +882,9 @@ const updateView = () => {
         summary,
         pendingReviewCount: pending.length,
         aiState,
-        gasConfigured: Boolean(getGasWebAppUrl(appData))
+        gasConfigured: Boolean(getGasWebAppUrl(appData)),
+        calendarEvents,
+        getCategoryName
       });
     } else if (activeTab === 'calendar') {
       activeEl.innerHTML = renderCalendarHTML({
@@ -1200,16 +1248,20 @@ document.body.addEventListener('click', async (e) => {
   }
   const editCalBtn = e.target.closest('.edit-cal-amount-btn');
   if (editCalBtn && currentUser) {
-    const ev = calendarEvents.find((c) => String(c.id) === String(editCalBtn.dataset.id));
-    if (ev) {
-      const next = prompt(`「${ev.title}」の見込み出費（円）を入力してください`, String(ev.estimatedAmount || 0));
-      if (next !== null) {
-        const parsed = parseInt(next.replace(/,/g, ''), 10);
-        if (!isNaN(parsed) && parsed >= 0) {
-          await updateCalendarEventDoc(currentUser.uid, ev.id, { estimatedAmount: parsed, included: true });
-        }
-      }
-    }
+    modalState.editCalEvent = { isOpen: true, eventId: editCalBtn.dataset.id };
+    renderModals();
+    setTimeout(() => document.getElementById('edit-cal-amount')?.focus(), 80);
+    return;
+  }
+  if (e.target.closest('#close-edit-cal-btn') || e.target.closest('#cancel-edit-cal-btn')) {
+    modalState.editCalEvent = { isOpen: false, eventId: null };
+    renderModals();
+    return;
+  }
+  const calPresetBtn = e.target.closest('.cal-preset-btn');
+  if (calPresetBtn) {
+    const input = document.getElementById('edit-cal-amount');
+    if (input) input.value = calPresetBtn.dataset.amt;
     return;
   }
 
@@ -1541,6 +1593,17 @@ document.body.addEventListener('submit', async (e) => {
     };
     await saveData();
     showAlert('基本給オンリー防衛ラインを保存しました。');
+    updateView();
+    return;
+  }
+
+  if (e.target.id === 'edit-cal-event-form' && currentUser) {
+    const id = document.getElementById('edit-cal-id').value;
+    const amount = parseInt(document.getElementById('edit-cal-amount').value, 10);
+    const included = document.getElementById('edit-cal-included').checked;
+    if (isNaN(amount) || amount < 0) return;
+    await updateCalendarEventDoc(currentUser.uid, id, { estimatedAmount: amount, included });
+    modalState.editCalEvent = { isOpen: false, eventId: null };
     updateView();
     return;
   }

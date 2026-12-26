@@ -1,4 +1,10 @@
-import { computeHistoricalVariableAverage, escapeHTML, formatCurrency, getCycle } from './cycle.js';
+import {
+  computeHistoricalVariableAverage,
+  escapeHTML,
+  formatCurrency,
+  getCategoryStyle,
+  getCycle
+} from './cycle.js';
 import { MONTHLY_REDUCTION_GOAL } from './config.js';
 
 export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCostsInChart }) => {
@@ -13,12 +19,20 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     yearFilter: targetYear
   });
 
+  const catNameById = (id) => {
+    if (String(id) === 'fixed') return '固定費';
+    if (String(id) === 'unassigned') return '未分類';
+    const found = (appData.categories || []).find((c) => String(c.id) === String(id));
+    return found ? found.name : '未分類';
+  };
+
   const monthsData = Array.from({ length: 12 }, (_, idx) => ({
     month: idx + 1,
     key: `${targetYear}-${String(idx + 1).padStart(2, '0')}`,
     variable: 0,
     fixed: 0,
-    txCount: 0
+    txCount: 0,
+    byCategory: {}
   }));
 
   allExpenses.forEach((e) => {
@@ -28,10 +42,13 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     const mObj = monthsData[c.month - 1];
     if (!mObj) return;
     const amt = Number(e.amount) || 0;
-    if (e.type === 'fixed') mObj.fixed += amt;
-    else if (e.type !== 'income') {
+    if (e.type === 'fixed') {
+      mObj.fixed += amt;
+    } else if (e.type !== 'income') {
       mObj.variable += amt;
       mObj.txCount += 1;
+      const cid = String(e.categoryId ?? 'unassigned');
+      mObj.byCategory[cid] = (mObj.byCategory[cid] || 0) + amt;
     }
   });
 
@@ -43,8 +60,12 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     .filter((r) => String(r.monthKey || '').startsWith(`${targetYear}-`))
     .sort((a, b) => String(b.monthKey).localeCompare(String(a.monthKey)));
 
-  const yearSpecialExp = specialInYear.filter((t) => t.type === 'expense').reduce((s, t) => s + (Number(t.amount) || 0), 0);
-  const yearSpecialInc = specialInYear.filter((t) => t.type === 'income').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const yearSpecialExp = specialInYear
+    .filter((t) => t.type === 'expense')
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const yearSpecialInc = specialInYear
+    .filter((t) => t.type === 'income')
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
 
   const validKeysSet = new Set(yearAvgStats.validCycles.map((c) => c.key));
   const excludedMap = new Map(yearAvgStats.excludedCycles.map((c) => [c.key, c]));
@@ -54,7 +75,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
       ? `${yearAvgStats.validCycles[0].month}〜${yearAvgStats.validCycles[yearAvgStats.validCycles.length - 1].month}月（${yearAvgStats.validCycles.length}ヶ月）`
       : '対象月なし';
 
-  // --- Sub-tab 1: Overlap-Free SVG Line Chart ---
+  // --- Sub-tab 1: Stacked Area Line Chart Matched to Category Colors ---
   const renderTrendSubTab = () => {
     const activeMonths = monthsData.filter((m) => m.variable > 0 || m.fixed > 0);
     const plotted = activeMonths.map((m) => ({
@@ -71,7 +92,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     let lineChartSVG = '';
     if (plotted.length >= 2) {
       const W = 340;
-      const H = 200;
+      const H = 212;
       const padL = 40;
       const padR = 16;
       const padT = 28;
@@ -79,16 +100,38 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
 
+      // Aggregate category totals across plotted months to order stacked layers cleanly
+      const catTotals = {};
+      plotted.forEach((m) => {
+        Object.entries(m.byCategory).forEach(([cid, amt]) => {
+          catTotals[cid] = (catTotals[cid] || 0) + amt;
+        });
+      });
+
+      const assignedCats = Object.entries(catTotals)
+        .filter(([cid, tot]) => cid !== 'unassigned' && tot > 0)
+        .sort((a, b) => b[1] - a[1])
+        .map(([cid]) => {
+          const name = catNameById(cid);
+          const style = getCategoryStyle(cid, name, 'variable');
+          return { id: cid, name, color: style.chartColor, isFixed: false, isUnassigned: false };
+        });
+
+      const stackSeries = [];
+      if (includeFixedCostsInChart && plotted.some((m) => m.fixed > 0)) {
+        stackSeries.push({ id: 'fixed', name: '固定費', color: '#94a3b8', isFixed: true, isUnassigned: false });
+      }
+      stackSeries.push(...assignedCats);
+      if ((catTotals.unassigned || 0) > 0) {
+        stackSeries.push({ id: 'unassigned', name: '未分類', color: '#cbd5e1', isFixed: false, isUnassigned: true });
+      }
+
       const vals = plotted.map((p) => p.val);
       const maxY = Math.max(20000, ...vals, avgVal) * 1.15;
       const xFor = (i) => padL + (i / (plotted.length - 1)) * plotW;
       const yFor = (v) => padT + plotH - (v / maxY) * plotH;
 
-      const pts = plotted.map((p, i) => ({ ...p, x: xFor(i), y: yFor(p.val) }));
-      const polylineStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-      const areaStr = `${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${polylineStr} ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}`;
-
-      // 3 clean horizontal gridlines
+      // 3 horizontal gridlines
       const midTick = Math.round(maxY / 2 / 10000) * 10000;
       const topTick = Math.round((maxY * 0.9) / 10000) * 10000;
       const yTicks = [0, midTick, topTick];
@@ -102,28 +145,54 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
         })
         .join('');
 
-      // Reference dashed lines ONLY (NO text inside the plot so ZERO overlapping!)
+      // Compute cumulative stacked area polygons + dividing boundary lines
+      const cumulative = plotted.map(() => 0);
+      const stackedBandsSVG = stackSeries
+        .map((series) => {
+          const lowerPts = plotted.map((_, i) => ({ x: xFor(i), y: yFor(cumulative[i]) }));
+          const upperPts = plotted.map((m, i) => {
+            const v = series.isFixed ? m.fixed : m.byCategory[series.id] || 0;
+            cumulative[i] += v;
+            return { x: xFor(i), y: yFor(cumulative[i]) };
+          });
+
+          const topStr = upperPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+          const bottomRevStr = lowerPts
+            .slice()
+            .reverse()
+            .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+            .join(' ');
+
+          return `
+            <polygon points="${topStr} ${bottomRevStr}" fill="${series.color}" fill-opacity="${series.isUnassigned ? '0.55' : '0.72'}"/>
+            <polyline points="${topStr}" fill="none" stroke="${series.color}" stroke-width="1.2" stroke-linejoin="round"/>
+          `;
+        })
+        .join('');
+
+      const totalPts = plotted.map((p, i) => ({ ...p, x: xFor(i), y: yFor(p.val) }));
+      const totalLineStr = totalPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
       const refLinesSVG =
         avgVal > 0
           ? `
-            <line x1="${padL}" y1="${yFor(avgVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(avgVal).toFixed(1)}" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3"/>
+            <line x1="${padL}" y1="${yFor(avgVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(avgVal).toFixed(1)}" stroke="#475569" stroke-width="1.4" stroke-dasharray="4 3"/>
             <line x1="${padL}" y1="${yFor(goalVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(goalVal).toFixed(1)}" stroke="#0b6e4f" stroke-width="1.6" stroke-dasharray="5 3"/>
           `
           : '';
 
-      // Smart label placement: place label below point if it's a local dip and above if peak, with white halo for crispness
-      const dotsSVG = pts
+      const dotsSVG = totalPts
         .map((p, i) => {
           const fill = p.excluded ? '#94a3b8' : p.val <= goalVal && avgVal > 0 ? '#0b6e4f' : '#0f172a';
-          const shortVal = p.val >= 10000 ? `${(p.val / 10000).toFixed(1)}` : `${(p.val / 10000).toFixed(1)}`;
-          const prevY = i > 0 ? pts[i - 1].y : p.y;
-          const nextY = i < pts.length - 1 ? pts[i + 1].y : p.y;
-          const isValley = p.y > prevY + 6 && p.y > nextY + 6 && p.y < padT + plotH - 22;
+          const shortVal = (p.val / 10000).toFixed(1);
+          const prevY = i > 0 ? totalPts[i - 1].y : p.y;
+          const nextY = i < totalPts.length - 1 ? totalPts[i + 1].y : p.y;
+          const isValley = p.y > prevY + 8 && p.y > nextY + 8 && p.y < padT + plotH - 22;
           const labelY = isValley ? p.y + 18 : Math.max(14, p.y - 10);
 
           return `
             <g class="jump-cycle-history-btn cursor-pointer" data-year="${targetYear}" data-month="${p.month}">
-              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.8" fill="${fill}" stroke="#ffffff" stroke-width="2"/>
+              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.4" fill="${fill}" stroke="#ffffff" stroke-width="2"/>
               <text x="${p.x.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">${shortVal}</text>
               <text x="${p.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">${p.month}月</text>
             </g>
@@ -131,8 +200,19 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
         })
         .join('');
 
+      const legendHTML = stackSeries
+        .slice()
+        .reverse()
+        .map(
+          (s) => `
+          <span class="inline-flex items-center gap-1 text-xs text-slate-600">
+            <span class="w-2.5 h-2.5 rounded-sm inline-block shrink-0" style="background:${s.color}"></span>
+            <span>${escapeHTML(s.name)}</span>
+          </span>`
+        )
+        .join('');
+
       lineChartSVG = `
-        <!-- Clean External Legend Row (Zero overlap with curve!) -->
         ${
           avgVal > 0
             ? `<div class="flex items-center justify-between text-xs pt-1 pb-2 border-b border-slate-100">
@@ -145,23 +225,20 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
             : ''
         }
         <div class="pt-2">
-          <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto overflow-visible" role="img" aria-label="${targetYear}年の月別支出折れ線グラフ">
-            <defs>
-              <linearGradient id="lineAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#0b6e4f" stop-opacity="0.14"/>
-                <stop offset="100%" stop-color="#0b6e4f" stop-opacity="0.01"/>
-              </linearGradient>
-            </defs>
+          <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto overflow-visible" role="img" aria-label="${targetYear}年の分野別積み上げ折れ線グラフ">
             ${gridLinesSVG}
-            <polygon points="${areaStr}" fill="url(#lineAreaGrad)"/>
-            <polyline points="${polylineStr}" fill="none" stroke="#0f172a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            ${stackedBandsSVG}
+            <polyline points="${totalLineStr}" fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
             ${refLinesSVG}
             ${dotsSVG}
           </svg>
         </div>
+        <div class="flex flex-wrap gap-x-3 gap-y-1.5 pt-2 pb-1 border-t border-slate-100">
+          ${legendHTML}
+        </div>
       `;
     } else {
-      lineChartSVG = `<div class="py-6 text-center text-sm text-slate-500">2ヶ月以上のデータが揃うと折れ線グラフが表示されます</div>`;
+      lineChartSVG = `<div class="py-6 text-center text-sm text-slate-500">2ヶ月以上のデータが揃うと積み上げ折れ線グラフが表示されます</div>`;
     }
 
     const rowsHTML = plotted
@@ -192,7 +269,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     return `
       <section class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2">
         <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-slate-900">月別支出の推移</h3>
+          <h3 class="text-sm font-bold text-slate-900">月別支出の積み上げ推移</h3>
           <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 cursor-pointer">
             <input type="checkbox" id="toggle-fixed-chart" class="w-4 h-4 rounded text-[#0b6e4f]" ${includeFixedCostsInChart ? 'checked' : ''}>
             <span>固定費込</span>
@@ -204,7 +281,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     `;
   };
 
-  // --- Sub-tab 2: Compact Above-the-Fold Category Averages (Zero-Scroll List!) ---
+  // --- Sub-tab 2: Compact Above-the-Fold Category Averages Matched to Category Colors ---
   const renderCategoryAvgSubTab = () => {
     const validCount = yearAvgStats.completedMonthsCount;
     const catList = [
@@ -237,7 +314,6 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
       .join('');
 
     return `
-      <!-- Single Compact Card: Scope Strip + Dense Readable Category Rows (Fits 7+ Categories Immediately!) -->
       <section class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
         <details class="pb-2.5 border-b border-slate-100">
           <summary class="flex items-center justify-between gap-2 cursor-pointer">
@@ -255,15 +331,22 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
               ? catList
                   .map((c) => {
                     const barW = Math.max(4, Math.round((c.avg / maxAvg) * 100));
-                    const isFocus = c.name.includes('コンビニ') || c.name.includes('外食') || c.name.includes('お菓子');
+                    const style = getCategoryStyle(c.id, c.name, 'variable');
                     return `
                     <div class="space-y-1">
                       <div class="flex items-center justify-between gap-2">
-                        <span class="text-sm font-bold text-slate-900 truncate">${escapeHTML(c.name)}</span>
+                        <span class="flex items-center gap-2 text-sm font-bold text-slate-900 truncate">
+                          ${
+                            style.isUnassigned
+                              ? `<span class="w-2.5 h-2.5 rounded-full border border-slate-300 inline-block shrink-0"></span>`
+                              : `<span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background:${style.chartColor}"></span>`
+                          }
+                          <span class="truncate">${escapeHTML(c.name)}</span>
+                        </span>
                         <span class="num text-sm font-bold text-slate-900 shrink-0">${formatCurrency(c.avg)}<span class="text-xs font-normal text-slate-400"> /月</span></span>
                       </div>
                       <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                        <div class="h-full ${isFocus ? 'bg-red-500' : 'bg-[#0b6e4f]'} rounded-full" style="width: ${barW}%"></div>
+                        <div class="h-full rounded-full" style="width: ${barW}%; background: ${style.chartColor}"></div>
                       </div>
                     </div>`;
                   })
@@ -437,7 +520,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
   ];
 
   return `
-    <!-- Slim 1-Row Year & Monthly Average Strip (Saves ~150px so Content Fits Without Scroll!) -->
+    <!-- Slim 1-Row Year & Monthly Average Strip -->
     <section class="bg-white rounded-2xl px-3.5 py-2.5 border border-slate-200 shadow-sm flex items-center justify-between gap-2">
       <div class="flex items-center gap-1.5">
         <button type="button" class="yearly-year-btn bg-slate-100 hover:bg-slate-200 p-1.5 rounded-lg text-slate-700" data-delta="-1" aria-label="前年">
