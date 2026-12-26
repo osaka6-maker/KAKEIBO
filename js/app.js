@@ -1529,39 +1529,65 @@ document.body.addEventListener('click', async (e) => {
     renderModals();
     return;
   }
+  const patchLocalAutoExpense = (docId, fields) => {
+    autoExpenses = autoExpenses.map((item) =>
+      String(item.id) === String(docId) ? { ...item, ...fields } : item
+    );
+  };
   const confirmOneBtn = e.target.closest('.visa-review-confirm-one');
   if (confirmOneBtn && currentUser) {
     const id = confirmOneBtn.dataset.id;
     const catVal = modalState.visaReview.categoryDrafts[id] || 'unassigned';
     const catParsed = catVal === 'unassigned' ? 'unassigned' : Number(catVal) || catVal;
-    await updateAutoExpenseDoc(currentUser.uid, id, { categoryId: catParsed });
-    appData.v2Settings.reviewedAutoExpenseIds[id] = 'confirmed';
-    await saveData();
-    if (getPendingVisaStatus().pending.length === 0) modalState.visaReview.isOpen = false;
-    updateView();
+    const patch = { categoryId: catParsed, reviewStatus: 'confirmed' };
+    try {
+      await updateAutoExpenseDoc(currentUser.uid, id, patch);
+      patchLocalAutoExpense(id, patch);
+      appData.v2Settings.reviewedAutoExpenseIds[id] = 'confirmed';
+      if (getPendingVisaStatus().pending.length === 0) modalState.visaReview.isOpen = false;
+      updateView();
+      await saveData();
+    } catch (err) {
+      console.error('VISA review confirm error:', err);
+      showAlert('VISA明細の確定に失敗しました。通信状況や権限設定をご確認ください。');
+    }
     return;
   }
   const ignoreOneBtn = e.target.closest('.visa-review-ignore-one');
   if (ignoreOneBtn && currentUser) {
     const id = ignoreOneBtn.dataset.id;
-    await updateAutoExpenseDoc(currentUser.uid, id, { is_deleted: true });
-    appData.v2Settings.reviewedAutoExpenseIds[id] = 'ignored';
-    await saveData();
-    if (getPendingVisaStatus().pending.length === 0) modalState.visaReview.isOpen = false;
-    updateView();
+    const patch = { is_deleted: true, reviewStatus: 'duplicate_ignored' };
+    try {
+      await updateAutoExpenseDoc(currentUser.uid, id, patch);
+      patchLocalAutoExpense(id, patch);
+      appData.v2Settings.reviewedAutoExpenseIds[id] = 'ignored';
+      if (getPendingVisaStatus().pending.length === 0) modalState.visaReview.isOpen = false;
+      updateView();
+      await saveData();
+    } catch (err) {
+      console.error('VISA review ignore error:', err);
+      showAlert('手入力済としての除外に失敗しました。');
+    }
     return;
   }
   if (e.target.closest('#visa-review-confirm-all-btn') && currentUser) {
     const { pending } = getPendingVisaStatus();
-    for (const item of pending) {
-      const catVal = modalState.visaReview.categoryDrafts[item.id] ?? String(item.categoryId ?? 'unassigned');
-      const catParsed = catVal === 'unassigned' ? 'unassigned' : Number(catVal) || catVal;
-      await updateAutoExpenseDoc(currentUser.uid, item.id, { categoryId: catParsed });
-      appData.v2Settings.reviewedAutoExpenseIds[item.id] = 'confirmed';
+    try {
+      for (const item of pending) {
+        const catVal = modalState.visaReview.categoryDrafts[item.id] ?? String(item.categoryId ?? 'unassigned');
+        const catParsed = catVal === 'unassigned' ? 'unassigned' : Number(catVal) || catVal;
+        const patch = { categoryId: catParsed, reviewStatus: 'confirmed' };
+        await updateAutoExpenseDoc(currentUser.uid, item.id, patch);
+        patchLocalAutoExpense(item.id, patch);
+        appData.v2Settings.reviewedAutoExpenseIds[item.id] = 'confirmed';
+      }
+      modalState.visaReview.isOpen = false;
+      updateView();
+      await saveData();
+    } catch (err) {
+      console.error('VISA review confirm-all error:', err);
+      showAlert('VISA明細の一括確定に失敗しました。');
     }
-    modalState.visaReview.isOpen = false;
-    await saveData();
-    updateView();
     return;
   }
 
@@ -1934,7 +1960,13 @@ document.body.addEventListener('click', async (e) => {
     const source = delExpBtn.dataset.source || 'manual';
     showConfirm('この記録を削除しますか？', async () => {
       if (source === 'gmail_visa' && currentUser) {
-        await updateAutoExpenseDoc(currentUser.uid, expId, { is_deleted: true });
+        try {
+          await updateAutoExpenseDoc(currentUser.uid, expId, { is_deleted: true });
+        } catch (err) {
+          console.error('VISA delete error:', err);
+          showAlert('VISA明細の削除に失敗しました。');
+          return;
+        }
       } else {
         appData.expenses = appData.expenses.map((exp) =>
           String(exp.id) === String(expId) ? { ...exp, is_deleted: true } : exp
@@ -2056,7 +2088,11 @@ document.body.addEventListener('click', async (e) => {
     for (const item of targets) {
       const parsedCat = Number(item.suggestedCategoryId) || item.suggestedCategoryId;
       if (item.source === 'gmail_visa' && currentUser) {
-        await updateAutoExpenseDoc(currentUser.uid, item.id, { categoryId: parsedCat });
+        try {
+          await updateAutoExpenseDoc(currentUser.uid, item.id, { categoryId: parsedCat, reviewStatus: 'confirmed' });
+        } catch (err) {
+          console.error('Auto-classify VISA error:', err);
+        }
       } else {
         const target = appData.expenses.find((exp) => String(exp.id) === String(item.id));
         if (target) {
@@ -2555,14 +2591,20 @@ document.body.addEventListener('submit', async (e) => {
 
     const c = getCycle(date);
     if (source === 'gmail_visa' && currentUser) {
-      await updateAutoExpenseDoc(currentUser.uid, id, {
-        amount,
-        date,
-        memo,
-        cycleKey: c.v1Key,
-        ...(catEl ? { categoryId: catEl.value === 'unassigned' ? 'unassigned' : Number(catEl.value) || catEl.value } : {}),
-        ...(treatEl ? { isSmallTreat: treatEl.checked } : {})
-      });
+      try {
+        await updateAutoExpenseDoc(currentUser.uid, id, {
+          amount,
+          date,
+          memo,
+          cycleKey: c.v1Key,
+          ...(catEl ? { categoryId: catEl.value === 'unassigned' ? 'unassigned' : Number(catEl.value) || catEl.value } : {}),
+          ...(treatEl ? { isSmallTreat: treatEl.checked } : {})
+        });
+      } catch (err) {
+        console.error('VISA edit error:', err);
+        showAlert('VISA明細の更新に失敗しました。');
+        return;
+      }
     } else {
       const idx = appData.expenses.findIndex((exp) => String(exp.id) === String(id));
       if (idx !== -1) {
