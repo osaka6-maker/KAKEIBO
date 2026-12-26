@@ -24,6 +24,174 @@ const formatMiniYen = (amount) => {
   return `¥${n.toLocaleString('ja-JP')}`;
 };
 
+export const renderMocchiConsultPanelHTML = ({
+  aiState,
+  gasConfigured,
+  savedResistedTotal = 0
+}) => {
+  const {
+    question,
+    photoTag,
+    estimatedPrice,
+    imagePreviewUrl,
+    imageBase64,
+    isRecording,
+    isLoading,
+    ttsEnabled,
+    result,
+    errorMsg
+  } = aiState || {};
+
+  let mocchiResultHTML = '';
+  if (result) {
+    const verdictStyles = {
+      STOP: { color: 'text-red-600', dot: 'bg-red-500', label: 'やめておこう' },
+      CAUTION: { color: 'text-amber-600', dot: 'bg-amber-500', label: 'ちょっと待って' },
+      OK: { color: 'text-[#0A6C3B]', dot: 'bg-[#0A6C3B]', label: '今回なら大丈夫' }
+    };
+    const st = verdictStyles[result.verdict] || verdictStyles.CAUTION;
+    const priceForAction = Number(result.estimatedPrice) || Number(estimatedPrice) || 400;
+
+    mocchiResultHTML = `
+      <article class="card-surface p-5 space-y-3.5" aria-label="もっちの判定">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full ${st.dot} shrink-0"></span>
+            <span class="text-sm font-bold ${st.color}">${st.label}</span>
+            <span class="num text-xs font-medium text-[#6B7280] ml-1">${formatCurrency(priceForAction)}</span>
+          </div>
+          <button type="button" id="ai-close-result-btn" class="w-8 h-8 rounded-full hover:bg-[#F7F8FA] flex items-center justify-center text-[#6B7280]" aria-label="閉じる">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <p class="text-[15px] font-bold text-[#111827] leading-snug">${escapeHTML(result.headline)}</p>
+        <ul class="space-y-2 text-sm text-[#374151] leading-relaxed">
+          ${(result.reasons || [])
+            .map(
+              (r) =>
+                `<li class="flex items-start gap-2.5"><span class="w-1.5 h-1.5 rounded-full bg-[#D1D5DB] mt-2 shrink-0"></span><span>${escapeHTML(r)}</span></li>`
+            )
+            .join('')}
+        </ul>
+        ${
+          result.alternative
+            ? `<div class="bg-[#F7F8FA] rounded-xl p-3 text-xs text-[#4B5563] leading-relaxed">${escapeHTML(result.alternative)}</div>`
+            : ''
+        }
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button type="button" id="ai-resist-btn" class="bg-[#0A6C3B] hover:bg-[#07532D] text-white font-semibold py-3 px-3 rounded-xl text-sm transition-colors" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '購入見送り')}">
+            やめる (+${formatCurrency(priceForAction)})
+          </button>
+          <button type="button" id="ai-buy-anyway-btn" class="bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#374151] font-semibold py-3 px-3 rounded-xl text-sm transition-colors" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '小さな贅沢')}">
+            やっぱり買う
+          </button>
+        </div>
+      </article>
+    `;
+  }
+
+  return `
+    <div class="space-y-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-medium text-[#6B7280]">もっちに相談</span>
+        <div class="flex items-center gap-3">
+          ${savedResistedTotal > 0 ? `<span class="text-xs text-[#0A6C3B] font-semibold num">見送り +${formatCurrency(savedResistedTotal)}</span>` : ''}
+          <button type="button" id="ai-tts-toggle-btn" class="inline-flex items-center gap-1 text-xs font-medium transition-colors ${
+            ttsEnabled ? 'text-[#0A6C3B]' : 'text-[#6B7280] hover:text-[#111827]'
+          }">
+            <i data-lucide="${ttsEnabled ? 'volume-2' : 'volume-x'}" class="w-3.5 h-3.5"></i>
+            <span>${ttsEnabled ? '音声ON' : '音声OFF'}</span>
+          </button>
+        </div>
+      </div>
+
+      ${
+        !gasConfigured
+          ? `<div class="bg-[#FFFBEB] text-amber-900 rounded-xl p-3 text-xs">
+              設定にGAS URLを登録すると、写真とカレンダー連動の判定が使えます。
+            </div>`
+          : ''
+      }
+
+      <div class="grid grid-cols-2 gap-3">
+        <label class="cursor-pointer bg-[#F3F5F8] hover:bg-[#EAECEF] active:scale-[0.98] rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
+          <i data-lucide="camera" class="w-5 h-5 text-[#111827] shrink-0"></i>
+          <span class="text-sm font-semibold text-[#111827]">${imagePreviewUrl ? '撮り直す' : '写真で見せる'}</span>
+          <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden" ${isLoading ? 'disabled' : ''}>
+        </label>
+        <button type="button" id="ai-voice-btn" ${isLoading ? 'disabled' : ''} class="${
+          isRecording
+            ? 'bg-red-600 text-white mic-recording'
+            : 'bg-[#E6F4EC] hover:bg-[#D5ECDF] text-[#0A6C3B]'
+        } active:scale-[0.98] disabled:opacity-50 rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all">
+          <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-5 h-5 shrink-0"></i>
+          <span class="text-sm font-semibold">${isRecording ? '停止して相談' : '声で話す'}</span>
+        </button>
+      </div>
+
+      ${
+        imagePreviewUrl
+          ? `<div class="space-y-3 pt-1">
+              <div class="relative rounded-2xl overflow-hidden bg-[#F7F8FA]">
+                <img src="${imagePreviewUrl}" alt="撮影した商品" class="w-full max-h-40 object-contain mx-auto">
+                <button type="button" id="ai-clear-image-btn" class="absolute top-2.5 right-2.5 bg-[#111827]/70 text-white p-1.5 rounded-full" aria-label="写真を削除">
+                  <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
+                </button>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${PHOTO_TAGS.map(
+                  (tag) => `
+                  <button type="button" ${isLoading ? 'disabled' : ''} class="ai-photo-tag-btn px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
+                    photoTag === tag
+                      ? 'bg-[#0A6C3B] text-white'
+                      : 'bg-[#F7F8FA] text-[#374151] hover:bg-[#ECEFF3]'
+                  }" data-tag="${escapeHTML(tag)}">${escapeHTML(tag)}</button>`
+                ).join('')}
+              </div>
+            </div>`
+          : ''
+      }
+
+      ${
+        isRecording || question
+          ? `<div class="rounded-2xl bg-[#F7F8FA] p-3.5">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-xs font-medium flex items-center gap-1.5 ${isRecording ? 'text-red-600' : 'text-[#6B7280]'}">
+                  ${isRecording ? '<span class="w-2 h-2 rounded-full bg-red-600 animate-pulse inline-block"></span>聞き取り中（終わったら停止）' : '話した内容'}
+                </span>
+                ${!isRecording && !isLoading ? `<button type="button" id="ai-clear-text-btn" class="text-xs text-[#6B7280] hover:text-[#111827]">クリア</button>` : ''}
+              </div>
+              <p id="ai-transcript-text" class="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap">${escapeHTML(question || 'そのまま話しかけてください…')}</p>
+            </div>`
+          : ''
+      }
+
+      ${
+        isLoading
+          ? `<div class="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-[#EFF7F2] text-[#0A6C3B] text-sm font-semibold">
+              <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+              <span>もっちが確認中...</span>
+            </div>`
+          : ''
+      }
+
+      ${
+        errorMsg
+          ? `<div class="text-sm text-red-700 bg-red-50 rounded-2xl p-3.5 space-y-2.5 leading-relaxed">
+              <div>${escapeHTML(errorMsg)}</div>
+              ${
+                question || imageBase64
+                  ? `<button type="button" id="ai-retry-btn" class="text-xs font-semibold text-red-700 bg-white px-3.5 py-1.5 rounded-lg shadow-xs hover:bg-red-50">もう一度送る</button>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
+      ${mocchiResultHTML}
+    </div>
+  `;
+};
+
 export const renderHomeHTML = ({
   summary,
   pendingReviewCount = 0,
@@ -32,7 +200,8 @@ export const renderHomeHTML = ({
   calendarEvents = [],
   getCategoryName,
   mocchiComment = null,
-  mocchiBubbleVisible = true
+  mocchiBubbleVisible = true,
+  hideInlineConsult = false
 }) => {
   const {
     cycle,
@@ -151,55 +320,6 @@ export const renderHomeHTML = ({
         })
         .join('')
     : `<div class="py-4 text-sm text-[#6B7280] text-center">直近30日の出費予定はありません</div>`;
-
-  // Mocchi inline result card
-  let mocchiResultHTML = '';
-  if (result) {
-    const verdictStyles = {
-      STOP: { color: 'text-red-600', dot: 'bg-red-500', label: 'やめておこう' },
-      CAUTION: { color: 'text-amber-600', dot: 'bg-amber-500', label: 'ちょっと待って' },
-      OK: { color: 'text-[#0A6C3B]', dot: 'bg-[#0A6C3B]', label: '今回なら大丈夫' }
-    };
-    const st = verdictStyles[result.verdict] || verdictStyles.CAUTION;
-    const priceForAction = Number(result.estimatedPrice) || Number(estimatedPrice) || 400;
-
-    mocchiResultHTML = `
-      <article class="card-surface p-5 space-y-3.5" aria-label="もっちの判定">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="w-2 h-2 rounded-full ${st.dot} shrink-0"></span>
-            <span class="text-sm font-bold ${st.color}">${st.label}</span>
-            <span class="num text-xs font-medium text-[#6B7280] ml-1">${formatCurrency(priceForAction)}</span>
-          </div>
-          <button type="button" id="ai-close-result-btn" class="w-8 h-8 rounded-full hover:bg-[#F7F8FA] flex items-center justify-center text-[#6B7280]" aria-label="閉じる">
-            <i data-lucide="x" class="w-4 h-4"></i>
-          </button>
-        </div>
-        <p class="text-[15px] font-bold text-[#111827] leading-snug">${escapeHTML(result.headline)}</p>
-        <ul class="space-y-2 text-sm text-[#374151] leading-relaxed">
-          ${(result.reasons || [])
-            .map(
-              (r) =>
-                `<li class="flex items-start gap-2.5"><span class="w-1.5 h-1.5 rounded-full bg-[#D1D5DB] mt-2 shrink-0"></span><span>${escapeHTML(r)}</span></li>`
-            )
-            .join('')}
-        </ul>
-        ${
-          result.alternative
-            ? `<div class="bg-[#F7F8FA] rounded-xl p-3 text-xs text-[#4B5563] leading-relaxed">${escapeHTML(result.alternative)}</div>`
-            : ''
-        }
-        <div class="grid grid-cols-2 gap-2.5 pt-1">
-          <button type="button" id="ai-resist-btn" class="bg-[#0A6C3B] hover:bg-[#07532D] text-white font-semibold py-3 px-3 rounded-xl text-sm transition-colors" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '購入見送り')}">
-            やめる (+${formatCurrency(priceForAction)})
-          </button>
-          <button type="button" id="ai-buy-anyway-btn" class="bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#374151] font-semibold py-3 px-3 rounded-xl text-sm transition-colors" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '小さな贅沢')}">
-            やっぱり買う
-          </button>
-        </div>
-      </article>
-    `;
-  }
 
   const miniWeekHTML = last7Days
     .map(
@@ -339,105 +459,13 @@ export const renderHomeHTML = ({
     </section>
 
     <!-- Card 2: Direct Mocchi Consultation Strip (Clean Borderless Tonal Actions) -->
-    <section class="card-surface p-5 space-y-3.5" aria-label="もっちに相談">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-medium text-[#6B7280]">もっちに相談</span>
-        <div class="flex items-center gap-3">
-          ${savedResistedTotal > 0 ? `<span class="text-xs text-[#0A6C3B] font-semibold num">見送り +${formatCurrency(savedResistedTotal)}</span>` : ''}
-          <button type="button" id="ai-tts-toggle-btn" class="inline-flex items-center gap-1 text-xs font-medium transition-colors ${
-            ttsEnabled ? 'text-[#0A6C3B]' : 'text-[#6B7280] hover:text-[#111827]'
-          }">
-            <i data-lucide="${ttsEnabled ? 'volume-2' : 'volume-x'}" class="w-3.5 h-3.5"></i>
-            <span>${ttsEnabled ? '音声ON' : '音声OFF'}</span>
-          </button>
-        </div>
-      </div>
-
-      ${
-        !gasConfigured
-          ? `<div class="bg-[#FFFBEB] text-amber-900 rounded-xl p-3 text-xs">
-              設定にGAS URLを登録すると、写真とカレンダー連動の判定が使えます。
-            </div>`
-          : ''
-      }
-
-      <div class="grid grid-cols-2 gap-3">
-        <label class="cursor-pointer bg-[#F3F5F8] hover:bg-[#EAECEF] active:scale-[0.98] rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
-          <i data-lucide="camera" class="w-5 h-5 text-[#111827] shrink-0"></i>
-          <span class="text-sm font-semibold text-[#111827]">${imagePreviewUrl ? '撮り直す' : '写真で見せる'}</span>
-          <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden" ${isLoading ? 'disabled' : ''}>
-        </label>
-        <button type="button" id="ai-voice-btn" ${isLoading ? 'disabled' : ''} class="${
-          isRecording
-            ? 'bg-red-600 text-white mic-recording'
-            : 'bg-[#E6F4EC] hover:bg-[#D5ECDF] text-[#0A6C3B]'
-        } active:scale-[0.98] disabled:opacity-50 rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all">
-          <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-5 h-5 shrink-0"></i>
-          <span class="text-sm font-semibold">${isRecording ? '停止して相談' : '声で話す'}</span>
-        </button>
-      </div>
-
-      ${
-        imagePreviewUrl
-          ? `<div class="space-y-3 pt-1">
-              <div class="relative rounded-2xl overflow-hidden bg-[#F7F8FA]">
-                <img src="${imagePreviewUrl}" alt="撮影した商品" class="w-full max-h-40 object-contain mx-auto">
-                <button type="button" id="ai-clear-image-btn" class="absolute top-2.5 right-2.5 bg-[#111827]/70 text-white p-1.5 rounded-full" aria-label="写真を削除">
-                  <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
-                </button>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                ${PHOTO_TAGS.map(
-                  (tag) => `
-                  <button type="button" ${isLoading ? 'disabled' : ''} class="ai-photo-tag-btn px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
-                    photoTag === tag
-                      ? 'bg-[#0A6C3B] text-white'
-                      : 'bg-[#F7F8FA] text-[#374151] hover:bg-[#ECEFF3]'
-                  }" data-tag="${escapeHTML(tag)}">${escapeHTML(tag)}</button>`
-                ).join('')}
-              </div>
-            </div>`
-          : ''
-      }
-
-      ${
-        isRecording || question
-          ? `<div class="rounded-2xl bg-[#F7F8FA] p-3.5">
-              <div class="flex items-center justify-between gap-2 mb-1">
-                <span class="text-xs font-medium flex items-center gap-1.5 ${isRecording ? 'text-red-600' : 'text-[#6B7280]'}">
-                  ${isRecording ? '<span class="w-2 h-2 rounded-full bg-red-600 animate-pulse inline-block"></span>聞き取り中（終わったら停止）' : '話した内容'}
-                </span>
-                ${!isRecording && !isLoading ? `<button type="button" id="ai-clear-text-btn" class="text-xs text-[#6B7280] hover:text-[#111827]">クリア</button>` : ''}
-              </div>
-              <p id="ai-transcript-text" class="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap">${escapeHTML(question || 'そのまま話しかけてください…')}</p>
-            </div>`
-          : ''
-      }
-
-      ${
-        isLoading
-          ? `<div class="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-[#EFF7F2] text-[#0A6C3B] text-sm font-semibold">
-              <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
-              <span>もっちが確認中...</span>
-            </div>`
-          : ''
-      }
-
-      ${
-        errorMsg
-          ? `<div class="text-sm text-red-700 bg-red-50 rounded-2xl p-3.5 space-y-2.5 leading-relaxed">
-              <div>${escapeHTML(errorMsg)}</div>
-              ${
-                question || imageBase64
-                  ? `<button type="button" id="ai-retry-btn" class="text-xs font-semibold text-red-700 bg-white px-3.5 py-1.5 rounded-lg shadow-xs hover:bg-red-50">もう一度送る</button>`
-                  : ''
-              }
-            </div>`
-          : ''
-      }
-    </section>
-
-    ${mocchiResultHTML}
+    ${
+      hideInlineConsult
+        ? ''
+        : `<section class="card-surface p-5" aria-label="もっちに相談">
+            ${renderMocchiConsultPanelHTML({ aiState, gasConfigured, savedResistedTotal })}
+          </section>`
+    }
 
     <!-- Card 3: 7-Day No-Spend Streak Strip -->
     ${

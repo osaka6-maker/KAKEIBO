@@ -53,7 +53,8 @@ import {
   readCsvFileAutoEncoding
 } from './export.js';
 import { buildDefaultBonusPlan, computeFurusatoLimit2026, extractPayslipFromPdfFile } from './payslip.js';
-import { renderHomeHTML } from './ui-home.js';
+import { renderMascotSVG } from './mascot.js';
+import { renderHomeHTML, renderMocchiConsultPanelHTML } from './ui-home.js';
 import { renderCalendarHTML } from './ui-calendar.js';
 import { renderHistoryHTML } from './ui-history.js';
 import { renderYearlyHTML } from './ui-yearly.js';
@@ -88,7 +89,8 @@ let calendarEvents = [];
 let savedResistances = [];
 let hasAutoPromptedVisaReview = false;
 
-let activeTab = window.location.hash === '#calendar' ? 'calendar' : 'home';
+let activeTab = window.location.hash === '#calendar' ? 'calendar' : window.location.hash === '#todo' ? 'todo' : 'home';
+let pendingRouteHash = window.location.hash || '';
 let viewCycleDate = new Date();
 let selectedCalendarDate = formatDate(new Date());
 let includeFixedCostsInChart = false;
@@ -204,7 +206,8 @@ const modalState = {
   importCsv: { isOpen: false, items: [], filter: 'new' },
   salary: { isOpen: false },
   budgetMode: { isOpen: false },
-  visaReview: { isOpen: false, categoryDrafts: {} }
+  visaReview: { isOpen: false, categoryDrafts: {} },
+  quickAi: { isOpen: false }
 };
 
 const INFO_HELP_TOPICS = {
@@ -781,12 +784,50 @@ const renderQuickAddSheetHTML = () => {
     </div>`;
 };
 
+const renderQuickAiSheetHTML = () => {
+  if (!modalState.quickAi.isOpen || !appData) return '';
+  const summary = getCurrentSummary();
+  const mood = aiState.isLoading || aiState.isRecording
+    ? 'thinking'
+    : aiState.result?.verdict === 'STOP'
+      ? 'strict'
+      : aiState.result?.verdict === 'OK'
+        ? 'happy'
+        : 'idle';
+
+  return `
+    <div id="quick-ai-backdrop" role="dialog" aria-modal="true" class="fixed inset-0 bg-[#111827]/45 backdrop-blur-[2px] flex items-end justify-center z-50">
+      <article class="bg-white rounded-t-[28px] w-full max-w-md max-h-[86dvh] shadow-2xl flex flex-col overflow-hidden">
+        <div class="flex items-center justify-between px-5 pt-4 pb-3 border-b border-[#F1F3F5] shrink-0">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="shrink-0">${renderMascotSVG(mood, 'w-12 h-14')}</div>
+            <div class="min-w-0">
+              <h3 class="text-base font-bold text-[#111827]">もっちに買い物相談</h3>
+              <p class="text-xs text-[#6B7280] mt-0.5 num">実質残り ${formatCurrency(summary.trueRemaining)} / 1日目安 ${formatCurrency(summary.dailyAllowance)}</p>
+            </div>
+          </div>
+          <button type="button" id="close-quick-ai-btn" class="w-9 h-9 rounded-full hover:bg-[#F7F8FA] flex items-center justify-center text-[#9CA3AF] hover:text-[#111827] shrink-0" aria-label="閉じる">
+            <i data-lucide="x" class="w-5 h-5 pointer-events-none"></i>
+          </button>
+        </div>
+        <div class="p-5 pb-safe overflow-y-auto flex-1">
+          ${renderMocchiConsultPanelHTML({
+            aiState,
+            gasConfigured: Boolean(getGasWebAppUrl(appData)),
+            savedResistedTotal: summary.savedResistedTotal
+          })}
+        </div>
+      </article>
+    </div>`;
+};
+
 const renderModals = () => {
   const container = document.getElementById('modals');
   if (!container) return;
   let html = '';
 
   html += renderQuickAddSheetHTML();
+  html += renderQuickAiSheetHTML();
   html += renderBudgetModeSheetHTML();
   html += renderVisaReviewModalHTML();
 
@@ -1289,7 +1330,8 @@ const updateView = () => {
         calendarEvents,
         getCategoryName,
         mocchiComment: currentMocchiComment,
-        mocchiBubbleVisible
+        mocchiBubbleVisible,
+        hideInlineConsult: modalState.quickAi.isOpen
       });
     } else if (activeTab === 'calendar') {
       activeEl.innerHTML = renderCalendarHTML({
@@ -1577,6 +1619,12 @@ document.body.addEventListener('click', async (e) => {
     if (activeTab === 'home') refreshMocchiComment();
     updateView();
     if (activeTab === 'todo') syncTodoistShoppingList({ silent: true });
+    return;
+  }
+
+  if (e.target.closest('#close-quick-ai-btn') || e.target.id === 'quick-ai-backdrop') {
+    modalState.quickAi.isOpen = false;
+    updateView();
     return;
   }
 
@@ -2978,6 +3026,49 @@ document.body.addEventListener('change', async (e) => {
   }
 });
 
+const applyPendingRouteHash = () => {
+  const hash = (pendingRouteHash || '').trim().toLowerCase();
+  if (!hash || !appData) return;
+  pendingRouteHash = '';
+
+  if (hash === '#add') {
+    hasAutoPromptedVisaReview = true;
+    modalState.quickAi.isOpen = false;
+    quickAddState.isOpen = true;
+    quickAddState.type = 'expense';
+    quickAddState.date = formatDate(new Date());
+    updateView();
+    setTimeout(() => document.getElementById('qa-amount')?.focus(), 80);
+  } else if (hash === '#ai') {
+    hasAutoPromptedVisaReview = true;
+    quickAddState.isOpen = false;
+    activeTab = 'home';
+    modalState.quickAi.isOpen = true;
+    updateView();
+  } else if (hash === '#calendar') {
+    activeTab = 'calendar';
+    updateView();
+  } else if (hash === '#todo') {
+    activeTab = 'todo';
+    updateView();
+    syncTodoistShoppingList({ silent: true });
+  }
+
+  if (window.location.hash) {
+    try {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      // Ignore history errors in restricted frames
+    }
+  }
+};
+
+window.addEventListener('hashchange', () => {
+  if (!window.location.hash) return;
+  pendingRouteHash = window.location.hash;
+  if (appData) applyPendingRouteHash();
+});
+
 // --- Auth & Boot ---
 onAuthStateChanged(auth, async (user) => {
   const loginScreen = document.getElementById('login-screen');
@@ -3008,6 +3099,7 @@ onAuthStateChanged(auth, async (user) => {
           sanitizeAppData();
           checkAutoFixedCosts();
           updateView();
+          applyPendingRouteHash();
           maybeOpenStartupVisaReview();
         } else {
           appData = JSON.parse(JSON.stringify(initialData));
