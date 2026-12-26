@@ -3,7 +3,6 @@ import {
   formatCurrency,
   formatDateJapanese,
   getCycle,
-  isSmallTreatExpense,
   parseLocalDate
 } from './cycle.js';
 
@@ -51,13 +50,11 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
   }, {});
 
   const sortedVariable = [];
-  const sortedFixed = [];
   let totalVariable = 0;
   let totalFixed = 0;
 
   Object.entries(categoryTotals).forEach(([id, data]) => {
     if (data.type === 'fixed') {
-      sortedFixed.push({ id, ...data });
       totalFixed += data.amount;
     } else if (data.type !== 'income') {
       sortedVariable.push({ id, ...data });
@@ -65,9 +62,8 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
     }
   });
   sortedVariable.sort((a, b) => b.amount - a.amount);
-  sortedFixed.sort((a, b) => b.amount - a.amount);
 
-  // Group by date like a minimalist bank statement; tap any row to edit/delete
+  // Group into ONE clean continuous ledger sheet (Moneytree / SMBC Olive style)
   const groupedByDate = [];
   const dateMap = new Map();
   sortedExpenses.forEach((exp) => {
@@ -82,126 +78,96 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
     if (exp.type !== 'income') grp.dayTotal += Number(exp.amount) || 0;
   });
 
-  const ledgerHTML =
+  const cleanTitle = (str) => String(str || '').replace(/\s*\(VISA自動\)\s*/g, '').replace(/／ＮＦＣ$/g, '').trim();
+
+  const ledgerSectionsHTML =
     groupedByDate.length === 0
-      ? `<div class="bg-white rounded-2xl p-8 text-center text-sm text-slate-500 border border-slate-200">この期間の明細はまだありません</div>`
+      ? `<div class="p-8 text-center text-sm text-slate-500">この期間の明細はまだありません</div>`
       : groupedByDate
           .map(
             (grp) => `
-        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <header class="bg-slate-50/80 px-4 py-2 border-b border-slate-100 flex items-center justify-between">
+          <div class="bg-slate-50 px-4 py-1.5 border-y border-slate-100 first:border-t-0 flex items-center justify-between">
             <span class="text-xs font-bold text-slate-500">${escapeHTML(formatDateJapanese(grp.date))}</span>
-            <span class="num text-xs font-medium text-slate-500">-${formatCurrency(grp.dayTotal)}</span>
-          </header>
+            <span class="num text-xs text-slate-500">-${formatCurrency(grp.dayTotal)}</span>
+          </div>
           <div class="divide-y divide-slate-100">
             ${grp.items
               .map((exp) => {
                 const isIncome = exp.type === 'income';
-                const isVisa = exp.source === 'gmail_visa';
-                const isTreat = isSmallTreatExpense(exp, appData.categories);
                 const catName =
                   exp.type === 'fixed'
                     ? exp.name || getCategoryName(exp.categoryId)
                     : getCategoryName(exp.categoryId);
-                const primaryLabel = exp.memo || exp.merchant || catName;
-
-                // Quiet, unobtrusive secondary metadata line (no noisy colored badges)
-                const metaParts = [catName];
-                if (isVisa) metaParts.push('VISA');
-                if (isTreat) metaParts.push('小さな贅沢');
+                const label = cleanTitle(exp.memo || exp.merchant) || catName;
 
                 return `
-                  <button type="button" class="edit-exp-btn w-full text-left px-4 py-3.5 hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-between gap-4" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
+                  <button type="button" class="edit-exp-btn w-full text-left px-4 py-2.5 hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-between gap-3" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
                     <div class="min-w-0 flex-1">
-                      <div class="text-[15px] font-bold text-slate-900 truncate">${escapeHTML(primaryLabel)}</div>
-                      <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHTML(metaParts.join(' · '))}</div>
+                      <div class="text-sm font-bold text-slate-900 truncate">${escapeHTML(label)}</div>
+                      <div class="text-xs text-slate-400 truncate">${escapeHTML(catName)}</div>
                     </div>
-                    <span class="num text-base font-bold shrink-0 ${isIncome ? 'text-blue-700' : 'text-slate-900'}">
+                    <span class="num text-[15px] font-bold shrink-0 ${isIncome ? 'text-blue-700' : 'text-slate-900'}">
                       ${isIncome ? '+' : '-'}${formatCurrency(exp.amount)}
                     </span>
                   </button>`;
               })
               .join('')}
-          </div>
-        </section>`
+          </div>`
           )
           .join('');
 
   return `
-    <div class="flex items-center justify-between gap-2">
-      <div>
-        <h2 class="text-lg font-bold text-slate-900">${cycle.label} の明細</h2>
-        <p class="text-xs text-slate-500">項目をタップすると編集・削除できます</p>
-      </div>
-      <div class="flex items-center gap-2">
-        <button type="button" id="export-md-btn" class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 px-3 py-2 rounded-lg">
-          Markdown
-        </button>
-        <button type="button" id="export-csv-btn" class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 px-3 py-2 rounded-lg">
-          CSV
-        </button>
-      </div>
-    </div>
-
-    <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
-      <div class="grid grid-cols-3 gap-2 text-center">
-        <div>
-          <div class="text-xs text-slate-500">支出合計</div>
-          <div class="num text-lg font-bold text-slate-900 mt-1">${formatCurrency(totalExpense)}</div>
+    <!-- Slim Monthly Summary + Export -->
+    <section class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-baseline gap-3">
+          <div>
+            <div class="text-xs text-slate-500">変動費</div>
+            <div class="num text-lg font-bold text-slate-900">${formatCurrency(totalVariable)}</div>
+          </div>
+          <div class="pl-3 border-l border-slate-100">
+            <div class="text-xs text-slate-500">支出計</div>
+            <div class="num text-base font-bold text-slate-700">${formatCurrency(totalExpense)}</div>
+          </div>
         </div>
-        <div class="border-x border-slate-100">
-          <div class="text-xs text-slate-500">変動費</div>
-          <div class="num text-lg font-bold text-slate-900 mt-1">${formatCurrency(totalVariable)}</div>
-        </div>
-        <div>
-          <div class="text-xs text-slate-500">小さな贅沢</div>
-          <div class="num text-lg font-bold text-slate-900 mt-1">${formatCurrency(summary.smallTreats.cycleTotal)}</div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="export-md-btn" class="text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg">MD</button>
+          <button type="button" id="export-csv-btn" class="text-xs font-bold text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg">CSV</button>
         </div>
       </div>
 
       ${
-        sortedVariable.length || sortedFixed.length
-          ? `<details class="group pt-3 border-t border-slate-100">
-              <summary class="flex items-center justify-between cursor-pointer text-sm font-bold text-slate-700">
+        sortedVariable.length
+          ? `<details class="group pt-2.5 border-t border-slate-100">
+              <summary class="flex items-center justify-between cursor-pointer text-xs font-bold text-slate-600">
                 <span>カテゴリ別小計（前月比）</span>
                 <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180"></i>
               </summary>
-              <div class="mt-3 space-y-2">
-                <div class="flex justify-between items-center text-sm font-bold text-slate-900 pb-2 border-b border-slate-100">
+              <div class="mt-2.5 space-y-1.5">
+                <div class="flex justify-between items-center text-sm font-bold text-slate-900 pb-1.5 border-b border-slate-100">
                   <span>変動費 計</span>
                   <div class="flex items-center"><span class="num">${formatCurrency(totalVariable)}</span>${getDiffHTML(totalVariable, prevTotalVariable)}</div>
                 </div>
                 ${sortedVariable
                   .map(
                     (cat) => `
-                  <div class="flex justify-between items-center text-sm py-1">
+                  <div class="flex justify-between items-center text-sm py-0.5">
                     <span class="text-slate-700">${getCategoryName(cat.id)}</span>
                     <div class="flex items-center"><span class="num font-bold text-slate-900">${formatCurrency(cat.amount)}</span>${getDiffHTML(cat.amount, prevCategoryTotals[cat.id] || 0)}</div>
                   </div>`
                   )
                   .join('')}
-                ${
-                  sortedFixed.length
-                    ? `<div class="pt-2 mt-2 border-t border-slate-100 flex justify-between items-center text-sm font-bold text-slate-700">
-                        <span>固定費 計</span>
-                        <span class="num">${formatCurrency(totalFixed)}</span>
-                      </div>`
-                    : ''
-                }
-                ${
-                  totalIncome > 0
-                    ? `<div class="pt-1 flex justify-between items-center text-sm font-bold text-blue-700">
-                        <span>臨時収入 計</span>
-                        <span class="num">+${formatCurrency(totalIncome)}</span>
-                      </div>`
-                    : ''
-                }
+                ${totalFixed > 0 ? `<div class="pt-1.5 mt-1 border-t border-slate-100 flex justify-between text-xs text-slate-500"><span>固定費 計</span><span class="num">${formatCurrency(totalFixed)}</span></div>` : ''}
+                ${totalIncome > 0 ? `<div class="flex justify-between text-xs text-blue-700 font-bold"><span>臨時収入 計</span><span class="num">+${formatCurrency(totalIncome)}</span></div>` : ''}
               </div>
             </details>`
           : ''
       }
     </section>
 
-    <div class="space-y-3">${ledgerHTML}</div>
+    <!-- Single Continuous Bank Ledger Sheet -->
+    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" aria-label="明細一覧">
+      ${ledgerSectionsHTML}
+    </section>
   `;
 };

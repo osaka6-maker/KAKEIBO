@@ -343,9 +343,9 @@ const renderHeaderHTML = (summary) => {
     .join('');
 
   return `
-    <div class="flex items-center gap-2.5">
-      <h1 class="font-bold text-lg text-slate-900 tracking-tight">KAKEIBO</h1>
-      <button type="button" class="nav-btn text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors ${
+    <div class="flex items-center gap-2">
+      <h1 class="font-bold text-base text-slate-900 tracking-tight">KAKEIBO</h1>
+      <button type="button" class="nav-btn text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors ${
         activeTab === 'todo'
           ? 'bg-slate-900 text-white border-slate-900'
           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -353,31 +353,42 @@ const renderHeaderHTML = (summary) => {
         リスト
       </button>
     </div>
-    <div class="flex items-center gap-2.5">
+    <div class="flex items-center gap-2">
       <div id="header-sync-status" class="flex items-center justify-center"></div>
       <div class="relative">
-        <select id="cycle-select" class="text-sm font-bold bg-slate-100 pl-3.5 pr-8 py-1.5 rounded-xl text-slate-800 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0b6e4f]">${optionsHTML}</select>
-        <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <select id="cycle-select" class="text-sm font-bold bg-slate-100 pl-3 pr-7 py-1.5 rounded-xl text-slate-800 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0b6e4f]">${optionsHTML}</select>
+        <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
       </div>
+      <button type="button" class="nav-btn p-1.5 rounded-lg ${activeTab === 'settings' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'}" data-tab="settings" aria-label="設定">
+        <i data-lucide="settings" class="w-5 h-5"></i>
+      </button>
     </div>`;
 };
 
 const renderNavHTML = () => {
   const items = [
     { id: 'home', label: 'ホーム', icon: 'home' },
-    { id: 'ai', label: 'まる相談', icon: 'message-circle' },
     { id: 'history', label: '明細', icon: 'list' },
-    { id: 'yearly', label: '分析', icon: 'trending-up' },
-    { id: 'settings', label: '設定', icon: 'settings' }
+    { id: 'quick_add', label: '記録', icon: 'plus', isAction: true },
+    { id: 'ai', label: 'もっち', icon: 'message-circle' },
+    { id: 'yearly', label: '分析', icon: 'trending-up' }
   ];
   return items
     .map((item) => {
+      if (item.isAction) {
+        return `
+          <button type="button" id="nav-quick-add-btn" class="flex flex-col items-center justify-center w-1/5 py-1" aria-label="収支を記録">
+            <span class="w-10 h-10 rounded-full bg-[#0b6e4f] hover:bg-[#07503a] text-white flex items-center justify-center shadow-sm">
+              <i data-lucide="plus" class="w-5 h-5"></i>
+            </span>
+          </button>`;
+      }
       const isActive = activeTab === item.id;
       return `
-        <button class="nav-btn flex flex-col items-center justify-center w-1/5 py-1.5 transition-colors ${
+        <button class="nav-btn flex flex-col items-center justify-center w-1/5 py-1 transition-colors ${
           isActive ? 'text-[#0b6e4f]' : 'text-slate-400 hover:text-slate-700'
         }" data-tab="${item.id}" aria-label="${item.label}">
-          <i data-lucide="${item.icon}" class="w-5 h-5 mb-1"></i>
+          <i data-lucide="${item.icon}" class="w-5 h-5 mb-0.5"></i>
           <span class="text-xs font-bold">${item.label}</span>
         </button>`;
     })
@@ -900,7 +911,7 @@ document.body.addEventListener('click', async (e) => {
   const navBtn = e.target.closest('.nav-btn');
   if (navBtn) { activeTab = navBtn.dataset.tab; updateView(); return; }
 
-  if (e.target.closest('#jump-to-ai-btn')) { activeTab = 'ai'; updateView(); return; }
+  if (e.target.closest('#jump-to-ai-btn') || e.target.closest('.jump-ai-inline')) { activeTab = 'ai'; updateView(); return; }
 
   // Budget Mode Explanation Bottom Sheet
   if (e.target.closest('#open-budget-mode-sheet-btn')) {
@@ -974,8 +985,8 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Quick-Add Bottom Sheet
-  if (e.target.closest('#fab-quick-add')) {
+  // Quick-Add Bottom Sheet (opened from bottom nav center button)
+  if (e.target.closest('#nav-quick-add-btn') || e.target.closest('#fab-quick-add')) {
     quickAddState.isOpen = true;
     quickAddState.date = formatDate(new Date());
     quickAddState.categoryId = null;
@@ -1153,7 +1164,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Mascot "まる" Consultation Controls
+  // Mascot "もっち" Consultation Controls
   const photoTagBtn = e.target.closest('.ai-photo-tag-btn');
   if (photoTagBtn) {
     aiState.photoTag = aiState.photoTag === photoTagBtn.dataset.tag ? '' : photoTagBtn.dataset.tag;
@@ -1196,7 +1207,7 @@ document.body.addEventListener('click', async (e) => {
     aiState.question = qEl ? qEl.value.trim() : aiState.question;
     aiState.estimatedPrice = pEl ? pEl.value.trim() : aiState.estimatedPrice;
     if (!aiState.question && !aiState.imageBase64) {
-      aiState.errorMsg = '写真を撮るか、声・テキストでまるに話しかけてね。';
+      aiState.errorMsg = '写真を撮るか、声・テキストでもっちに話しかけてね。';
       updateView();
       return;
     }
@@ -1221,7 +1232,7 @@ document.body.addEventListener('click', async (e) => {
       aiState.result = judgment;
       if (aiState.ttsEnabled && judgment.spokenSummary) speakJapanese(judgment.spokenSummary);
     } catch (err) {
-      aiState.errorMsg = err.message || 'まるへの相談中にエラーが発生しました';
+      aiState.errorMsg = err.message || 'もっちへの相談中にエラーが発生しました';
     } finally {
       aiState.isLoading = false;
       updateView();
@@ -1438,7 +1449,7 @@ document.body.addEventListener('submit', async (e) => {
     modalState.salary.isOpen = false;
     await saveData();
     showAlert(
-      `${monthKey} の給料を記録しました。\n基本給：${formatCurrency(baseNet)}\n残業・手当（隔離バッファ）：+${formatCurrency(overtimeNet + bonusNet)}`
+      `${monthKey} の給料を記録しました。\n基本給：${formatCurrency(baseNet)}\n残業代貯蓄：+${formatCurrency(overtimeNet + bonusNet)}`
     );
     updateView();
     return;
