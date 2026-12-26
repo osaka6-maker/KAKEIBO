@@ -76,7 +76,6 @@ export const renderHomeHTML = ({
         ? '月平均-1万円目標'
         : '設定予算ベース';
 
-  // Compute 7-day pace & streak
   const calData = computeCycleCalendarData({
     cycle,
     cycleExpenses,
@@ -87,7 +86,6 @@ export const renderHomeHTML = ({
   const last7Days = elapsedDays.slice(-7);
   const wdays = ['日', '月', '火', '水', '木', '金', '土'];
 
-  // Dynamic Mocchi mood & live situational speech bubble (zero tutorial clutter!)
   let mascotMood = status === 'danger' ? 'strict' : status === 'warn' ? 'thinking' : 'normal';
   let mocchiLine = '';
   if (isLoading) {
@@ -118,36 +116,48 @@ export const renderHomeHTML = ({
     mocchiLine = 'いいペースだよ。このまま1万円うかせよ';
   }
 
-  const shieldBadgeStyle = {
-    safe: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-    warn: 'bg-amber-50 text-amber-800 border-amber-200',
-    danger: 'bg-red-50 text-red-700 border-red-200',
-    unconfigured: 'bg-slate-100 text-slate-600 border-slate-200'
-  }[defense.shieldStatus] || 'bg-slate-100 text-slate-600 border-slate-200';
+  const progressColor =
+    status === 'danger' ? 'bg-red-500' : status === 'warn' ? 'bg-amber-500' : 'bg-[#0A6C3B]';
+  const amountColor =
+    trueRemaining < 0 ? 'text-red-600' : status === 'danger' ? 'text-red-600' : 'text-[#111827]';
+  const dailyAccentColor =
+    dailyAllowance < 0 ? 'text-red-600' : status === 'warn' ? 'text-amber-600' : 'text-[#0A6C3B]';
+
+  const shieldTextColor = {
+    safe: 'text-[#0A6C3B]',
+    warn: 'text-amber-600',
+    danger: 'text-red-600',
+    unconfigured: 'text-[#6B7280]'
+  }[defense.shieldStatus] || 'text-[#6B7280]';
+
+  const shieldDotColor = {
+    safe: 'bg-[#0A6C3B]',
+    warn: 'bg-amber-500',
+    danger: 'bg-red-500',
+    unconfigured: 'bg-[#9CA3AF]'
+  }[defense.shieldStatus] || 'bg-[#9CA3AF]';
 
   const calendarListHTML = calendar.activeEvents.length
     ? calendar.activeEvents
         .slice(0, 6)
         .map((ev) => {
           return `
-            <div class="py-2.5 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2.5">
+            <div class="py-3 border-b border-[#F1F3F5] last:border-0 flex items-center justify-between gap-3">
               <div class="min-w-0 flex-1">
-                <div class="text-xs font-medium text-slate-500">${escapeHTML(formatDateJapanese(ev.date))}</div>
-                <div class="text-sm font-bold text-slate-900 truncate mt-0.5">${escapeHTML(ev.title)}</div>
+                <div class="text-xs text-[#6B7280]">${escapeHTML(formatDateJapanese(ev.date))}</div>
+                <div class="text-sm font-semibold text-[#111827] truncate mt-0.5">${escapeHTML(ev.title)}</div>
               </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" class="edit-cal-amount-btn h-9 num text-sm font-bold px-3 rounded-xl border flex items-center gap-1.5 transition-colors ${
-                  ev.included
-                    ? 'text-slate-900 bg-slate-50 border-slate-200 hover:bg-slate-100'
-                    : 'text-slate-400 line-through bg-white border-slate-200'
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" class="edit-cal-amount-btn h-8 num text-sm font-semibold px-2.5 rounded-lg bg-[#F7F8FA] hover:bg-[#ECEFF3] flex items-center gap-1.5 transition-colors ${
+                  ev.included ? 'text-[#111827]' : 'text-[#9CA3AF] line-through'
                 }" data-id="${escapeHTML(ev.id)}">
                   <span>${formatCurrency(ev.estimatedAmount)}</span>
-                  <i data-lucide="pencil" class="w-3.5 h-3.5 pointer-events-none text-slate-400"></i>
+                  <i data-lucide="pencil" class="w-3.5 h-3.5 pointer-events-none text-[#9CA3AF]"></i>
                 </button>
-                <button type="button" class="toggle-cal-include-btn w-9 h-9 rounded-xl border flex items-center justify-center transition-colors ${
+                <button type="button" class="toggle-cal-include-btn w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
                   ev.included
-                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
-                    : 'text-slate-400 bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    ? 'text-[#0A6C3B] hover:bg-[#EFF7F2]'
+                    : 'text-[#9CA3AF] hover:bg-[#F7F8FA]'
                 }" data-id="${escapeHTML(ev.id)}" aria-label="控除対象切替">
                   <i data-lucide="${ev.included ? 'eye' : 'eye-off'}" class="w-4 h-4 pointer-events-none"></i>
                 </button>
@@ -155,49 +165,50 @@ export const renderHomeHTML = ({
             </div>`;
         })
         .join('')
-    : `<div class="py-3 text-sm text-slate-500 text-center">直近30日の出費予定はありません</div>`;
+    : `<div class="py-4 text-sm text-[#6B7280] text-center">直近30日の出費予定はありません</div>`;
 
   // Mocchi inline result card
   let mocchiResultHTML = '';
   if (result) {
     const verdictStyles = {
-      STOP: { border: 'border-amber-300 bg-amber-50/40', badge: 'bg-red-600 text-white', label: 'やめておこう' },
-      CAUTION: { border: 'border-amber-200 bg-amber-50/30', badge: 'bg-amber-600 text-white', label: 'ちょっと待って' },
-      OK: { border: 'border-emerald-200 bg-emerald-50/40', badge: 'bg-[#0b6e4f] text-white', label: '今回なら大丈夫' }
+      STOP: { color: 'text-red-600', dot: 'bg-red-500', label: 'やめておこう' },
+      CAUTION: { color: 'text-amber-600', dot: 'bg-amber-500', label: 'ちょっと待って' },
+      OK: { color: 'text-[#0A6C3B]', dot: 'bg-[#0A6C3B]', label: '今回なら大丈夫' }
     };
     const st = verdictStyles[result.verdict] || verdictStyles.CAUTION;
     const priceForAction = Number(result.estimatedPrice) || Number(estimatedPrice) || 400;
 
     mocchiResultHTML = `
-      <article class="bg-white rounded-2xl p-4 border-2 ${st.border} shadow-sm space-y-3" aria-label="もっちの判定">
+      <article class="card-surface p-5 space-y-3.5" aria-label="もっちの判定">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${st.badge}">${st.label}</span>
-            <span class="num text-xs font-bold text-slate-500 shrink-0">${formatCurrency(priceForAction)}</span>
+            <span class="w-2 h-2 rounded-full ${st.dot} shrink-0"></span>
+            <span class="text-sm font-bold ${st.color}">${st.label}</span>
+            <span class="num text-xs font-medium text-[#6B7280] ml-1">${formatCurrency(priceForAction)}</span>
           </div>
-          <button type="button" id="ai-close-result-btn" class="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-800" aria-label="閉じる">
+          <button type="button" id="ai-close-result-btn" class="w-8 h-8 rounded-full hover:bg-[#F7F8FA] flex items-center justify-center text-[#6B7280]" aria-label="閉じる">
             <i data-lucide="x" class="w-4 h-4"></i>
           </button>
         </div>
-        <p class="text-sm font-bold text-slate-900 leading-snug">${escapeHTML(result.headline)}</p>
-        <ul class="space-y-1.5 text-sm text-slate-700 leading-relaxed">
+        <p class="text-[15px] font-bold text-[#111827] leading-snug">${escapeHTML(result.headline)}</p>
+        <ul class="space-y-2 text-sm text-[#374151] leading-relaxed">
           ${(result.reasons || [])
             .map(
               (r) =>
-                `<li class="flex items-start gap-2"><span class="w-1.5 h-1.5 rounded-full bg-slate-400 mt-2 shrink-0"></span><span>${escapeHTML(r)}</span></li>`
+                `<li class="flex items-start gap-2.5"><span class="w-1.5 h-1.5 rounded-full bg-[#D1D5DB] mt-2 shrink-0"></span><span>${escapeHTML(r)}</span></li>`
             )
             .join('')}
         </ul>
         ${
           result.alternative
-            ? `<div class="bg-slate-50 rounded-xl p-2.5 text-xs text-slate-700 border border-slate-200">${escapeHTML(result.alternative)}</div>`
+            ? `<div class="bg-[#F7F8FA] rounded-xl p-3 text-xs text-[#4B5563] leading-relaxed">${escapeHTML(result.alternative)}</div>`
             : ''
         }
-        <div class="grid grid-cols-2 gap-2 pt-0.5">
-          <button type="button" id="ai-resist-btn" class="bg-[#0b6e4f] hover:bg-[#07503a] text-white font-bold py-2.5 px-3 rounded-xl text-sm shadow-sm" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '購入見送り')}">
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button type="button" id="ai-resist-btn" class="bg-[#0A6C3B] hover:bg-[#07532D] text-white font-semibold py-3 px-3 rounded-xl text-sm transition-colors" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '購入見送り')}">
             やめる (+${formatCurrency(priceForAction)})
           </button>
-          <button type="button" id="ai-buy-anyway-btn" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold py-2.5 px-3 rounded-xl text-sm" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '小さな贅沢')}">
+          <button type="button" id="ai-buy-anyway-btn" class="bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#374151] font-semibold py-3 px-3 rounded-xl text-sm transition-colors" data-amount="${priceForAction}" data-item="${escapeHTML(result.itemName || '小さな贅沢')}">
             やっぱり買う
           </button>
         </div>
@@ -208,16 +219,16 @@ export const renderHomeHTML = ({
   const miniWeekHTML = last7Days
     .map(
       (d) => `
-      <button type="button" class="nav-btn flex flex-col items-center justify-between py-2 px-0.5 rounded-xl border transition-colors ${
-        d.isNoSpend ? 'bg-emerald-50/80 border-emerald-200/90' : 'bg-slate-50/90 border-slate-200/70'
+      <button type="button" class="nav-btn flex flex-col items-center justify-between py-2.5 px-0.5 rounded-xl transition-colors ${
+        d.isNoSpend ? 'bg-[#EFF7F2]' : 'bg-[#F7F8FA]'
       }" data-tab="calendar">
-        <span class="text-xs leading-none ${d.dow === 0 ? 'text-red-500' : d.dow === 6 ? 'text-blue-600' : 'text-slate-400'}">${wdays[d.dow]}</span>
-        <span class="num text-xs font-bold text-slate-700 mt-0.5 leading-none">${d.day}</span>
-        <div class="mt-1.5 h-5 flex items-center justify-center">
+        <span class="text-xs leading-none ${d.dow === 0 ? 'text-red-500' : d.dow === 6 ? 'text-blue-600' : 'text-[#9CA3AF]'}">${wdays[d.dow]}</span>
+        <span class="num text-xs font-semibold text-[#374151] mt-1 leading-none">${d.day}</span>
+        <div class="mt-2 h-5 flex items-center justify-center">
           ${
             d.isNoSpend
-              ? `<svg viewBox="0 0 24 24" class="w-4 h-4"><circle cx="12" cy="12" r="10" fill="#0b6e4f"/><path d="M7.5 12.4 L10.5 15.2 L16.8 9" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-              : `<span class="num text-xs font-bold text-slate-800 tracking-tighter">${formatMiniYen(d.variableTotal)}</span>`
+              ? `<span class="w-5 h-5 rounded-full border border-[#0A6C3B]/40 bg-white flex items-center justify-center text-[#0A6C3B]"><i data-lucide="check" class="w-3 h-3"></i></span>`
+              : `<span class="num text-xs font-semibold text-[#111827] tracking-tighter">${formatMiniYen(d.variableTotal)}</span>`
           }
         </div>
       </button>`
@@ -239,101 +250,104 @@ export const renderHomeHTML = ({
           const catName = getCategoryName ? getCategoryName(exp.categoryId) : '未分類';
           const style = getCategoryStyle(exp.categoryId, catName, exp.type);
           const label = cleanTitle(exp.memo || exp.merchant) || catName;
-          const catBadgeHTML = style.isUnassigned
-            ? `<span class="text-xs text-slate-400">${escapeHTML(catName)}</span>`
-            : `<span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md border ${style.pill}">${escapeHTML(catName)}</span>`;
+          const catIndicatorHTML = style.isUnassigned
+            ? `<span class="text-xs text-[#9CA3AF]">${escapeHTML(catName)}</span>`
+            : `<span class="inline-flex items-center gap-1.5 text-xs font-medium text-[#4B5563]"><span class="w-2 h-2 rounded-full shrink-0" style="background:${style.bar}"></span>${escapeHTML(catName)}</span>`;
           return `
-            <button type="button" class="edit-exp-btn w-full text-left px-3.5 py-2.5 hover:bg-slate-50 active:bg-slate-100 flex items-center justify-between gap-2.5" style="border-left: 4px solid ${style.bar}" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
+            <button type="button" class="edit-exp-btn w-full text-left px-5 py-3.5 hover:bg-[#F7F8FA] active:bg-[#F1F3F5] flex items-center justify-between gap-3 transition-colors" style="border-left: 3px solid ${style.bar}" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
               <div class="min-w-0 flex-1">
-                <div class="text-sm font-bold text-slate-900 truncate">${escapeHTML(label)}</div>
-                <div class="mt-0.5 flex items-center gap-1.5">
-                  <span class="num text-xs text-slate-400">${escapeHTML((exp.date || '').slice(5).replace('-', '/'))}</span>
-                  ${catBadgeHTML}
+                <div class="text-sm font-semibold text-[#111827] truncate">${escapeHTML(label)}</div>
+                <div class="mt-1 flex items-center gap-2">
+                  <span class="num text-xs text-[#9CA3AF]">${escapeHTML((exp.date || '').slice(5).replace('-', '/'))}</span>
+                  ${catIndicatorHTML}
                 </div>
               </div>
-              <span class="num text-sm font-bold shrink-0 ${isIncome ? 'text-blue-700' : 'text-slate-900'}">
+              <span class="num text-[15px] font-semibold shrink-0 ${isIncome ? 'text-blue-600' : 'text-[#111827]'}">
                 ${isIncome ? '+' : '-'}${formatCurrency(exp.amount)}
               </span>
             </button>`;
         })
         .join('')
-    : `<div class="p-5 text-center text-sm text-slate-500">今期間の明細はまだありません</div>`;
+    : `<div class="p-6 text-center text-sm text-[#6B7280]">今期間の明細はまだありません</div>`;
 
   return `
     ${
       pendingReviewCount > 0
-        ? `<button type="button" id="open-visa-review-btn" class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left shadow-sm">
-            <span class="text-sm font-bold text-amber-950 truncate">VISA自動取得の確認待ち ${pendingReviewCount}件</span>
-            <span class="text-xs font-bold text-amber-800 shrink-0 flex items-center">確認 <i data-lucide="chevron-right" class="w-4 h-4"></i></span>
+        ? `<button type="button" id="open-visa-review-btn" class="w-full bg-[#FFFBEB] hover:bg-[#FEF3C7] rounded-2xl px-4 py-3 flex items-center justify-between gap-2 text-left transition-colors">
+            <span class="flex items-center gap-2 text-sm font-semibold text-amber-900 truncate">
+              <i data-lucide="bell" class="w-4 h-4 text-amber-600 shrink-0"></i>
+              <span>VISA自動取得の確認待ち ${pendingReviewCount}件</span>
+            </span>
+            <span class="text-xs font-semibold text-amber-700 shrink-0 flex items-center">確認 <i data-lucide="chevron-right" class="w-4 h-4"></i></span>
           </button>`
         : ''
     }
 
-    <!-- Card 1: Safe-to-Spend Hero with Animated "もっち" & Live Speech Bubble -->
-    <section class="rounded-3xl p-4 text-white shadow-md ${heroClass}" aria-label="あと使える金額">
+    <!-- Card 1: Airy White-Gradient Safe-to-Spend Hero -->
+    <section class="rounded-[24px] p-5 ${heroClass}" aria-label="あと使える金額">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-medium text-white/80">
-          ${formatDate(cycle.startDate).slice(5).replace('-', '/')}〜${formatDate(cycle.endDate).slice(5).replace('-', '/')}（残り${daysInfo.daysLeft}日）
+        <span class="text-xs font-medium text-[#6B7280]">
+          ${formatDate(cycle.startDate).slice(5).replace('-', '/')} 〜 ${formatDate(cycle.endDate).slice(5).replace('-', '/')}・残り${daysInfo.daysLeft}日
         </span>
-        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full border border-white/20 transition-colors flex items-center gap-1">
+        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-medium text-[#4B5563] hover:text-[#111827] transition-colors inline-flex items-center gap-0.5">
           <span>${modeLabel}</span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#9CA3AF]"></i>
         </button>
       </div>
 
-      <div class="mt-2.5">
-        <div class="text-xs font-medium text-white/80">実質あと使える金額</div>
-        <div class="flex items-baseline justify-between gap-2 mt-0.5">
-          <div class="num text-3xl font-bold tracking-tight ${trueRemaining < 0 ? 'text-red-200' : 'text-white'}">
+      <div class="mt-4 flex items-end justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-[#6B7280]">実質あと使える金額</div>
+          <div class="num text-[34px] leading-tight font-bold tracking-tight mt-1 ${amountColor}">
             ${formatCurrency(trueRemaining)}
           </div>
-          <div class="inline-flex items-baseline gap-1 bg-black/20 px-2.5 py-1 rounded-xl border border-white/10 shrink-0">
-            <span class="text-xs text-white/80">1日目安</span>
-            <span class="num text-base font-bold text-white">${formatCurrency(dailyAllowance)}</span>
-          </div>
+        </div>
+        <div class="text-right shrink-0 pb-1">
+          <div class="text-xs font-medium text-[#6B7280]">1日目安</div>
+          <div class="num text-xl font-bold ${dailyAccentColor} mt-0.5">${formatCurrency(dailyAllowance)}</div>
         </div>
       </div>
 
-      <!-- Mocchi + Crisp White Speech Bubble -->
-      <div class="mt-3 flex items-center gap-2.5">
-        <div class="mocchi-bubble flex-1 min-w-0 bg-white/95 text-slate-900 rounded-2xl px-3.5 py-2.5 shadow-sm">
-          <p class="text-xs font-bold leading-snug text-slate-800">${escapeHTML(mocchiLine)}</p>
+      <!-- Thin Refined Progress Bar -->
+      <div class="mt-4 bg-[#EEF0F4] rounded-full h-1.5 overflow-hidden">
+        <div class="h-full ${progressColor} rounded-full transition-all duration-500" style="width: ${pct}%;"></div>
+      </div>
+
+      <!-- 3-Column Breakdown (High Typographic Contrast) -->
+      <div class="mt-4 pt-4 border-t border-[#F1F3F5] grid grid-cols-3 gap-3 text-left">
+        <div>
+          <div class="text-xs text-[#6B7280]">基準枠</div>
+          <div class="num text-[15px] font-semibold text-[#111827] mt-0.5">${formatCurrency(effectiveBudget)}</div>
+        </div>
+        <div>
+          <div class="text-xs text-[#6B7280]">変動費済</div>
+          <div class="num text-[15px] font-semibold text-[#111827] mt-0.5">-${formatCurrency(variableExpense)}</div>
+        </div>
+        <div>
+          <div class="text-xs text-[#6B7280]">${useReserves ? '確保・予定' : '予定出費'}</div>
+          <div class="num text-[15px] font-semibold text-[#111827] mt-0.5">-${formatCurrency(reservedAndCalendar)}</div>
+        </div>
+      </div>
+
+      <!-- Mocchi + Soft Tonal Speech Bubble -->
+      <div class="mt-4 pt-3.5 border-t border-[#F1F3F5] flex items-center gap-3">
+        <div class="mocchi-bubble flex-1 min-w-0 bg-[#F3F5F8] rounded-2xl px-4 py-2.5">
+          <p class="text-xs font-medium leading-relaxed text-[#374151]">${escapeHTML(mocchiLine)}</p>
         </div>
         <div class="shrink-0">
-          ${renderMascotSVG(mascotMood, 'w-16 h-18')}
-        </div>
-      </div>
-
-      <div class="mt-2.5 bg-black/25 rounded-full h-1.5 overflow-hidden">
-        <div class="h-full bg-white rounded-full transition-all duration-500" style="width: ${pct}%;"></div>
-      </div>
-
-      <div class="mt-2.5 pt-2.5 border-t border-white/15 grid grid-cols-3 gap-2 text-left">
-        <div>
-          <div class="text-xs text-white/75">基準枠</div>
-          <div class="num text-sm font-bold text-white">${formatCurrency(effectiveBudget)}</div>
-        </div>
-        <div>
-          <div class="text-xs text-white/75">変動費済</div>
-          <div class="num text-sm font-bold text-white">-${formatCurrency(variableExpense)}</div>
-        </div>
-        <div>
-          <div class="text-xs text-white/75">${useReserves ? '確保・予定' : '予定出費'}</div>
-          <div class="num text-sm font-bold text-white">-${formatCurrency(reservedAndCalendar)}</div>
+          ${renderMascotSVG(mascotMood, 'w-14 h-16')}
         </div>
       </div>
     </section>
 
-    <!-- Card 2: Direct Mocchi Consultation Strip (Refined Icon Badges & Pill Toggle) -->
-    <section class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm space-y-3" aria-label="もっちに相談">
+    <!-- Card 2: Direct Mocchi Consultation Strip (Clean Borderless Tonal Actions) -->
+    <section class="card-surface p-5 space-y-3.5" aria-label="もっちに相談">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-bold text-slate-600">もっちに相談</span>
-        <div class="flex items-center gap-2">
-          ${savedResistedTotal > 0 ? `<span class="text-xs text-emerald-700 font-bold num">見送り +${formatCurrency(savedResistedTotal)}</span>` : ''}
-          <button type="button" id="ai-tts-toggle-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border transition-colors ${
-            ttsEnabled
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-slate-50 text-slate-500 border-slate-200'
+        <span class="text-xs font-medium text-[#6B7280]">もっちに相談</span>
+        <div class="flex items-center gap-3">
+          ${savedResistedTotal > 0 ? `<span class="text-xs text-[#0A6C3B] font-semibold num">見送り +${formatCurrency(savedResistedTotal)}</span>` : ''}
+          <button type="button" id="ai-tts-toggle-btn" class="inline-flex items-center gap-1 text-xs font-medium transition-colors ${
+            ttsEnabled ? 'text-[#0A6C3B]' : 'text-[#6B7280] hover:text-[#111827]'
           }">
             <i data-lucide="${ttsEnabled ? 'volume-2' : 'volume-x'}" class="w-3.5 h-3.5"></i>
             <span>${ttsEnabled ? '音声ON' : '音声OFF'}</span>
@@ -343,50 +357,44 @@ export const renderHomeHTML = ({
 
       ${
         !gasConfigured
-          ? `<div class="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-2.5 text-xs">
+          ? `<div class="bg-[#FFFBEB] text-amber-900 rounded-xl p-3 text-xs">
               設定にGAS URLを登録すると、写真とカレンダー連動の判定が使えます。
             </div>`
           : ''
       }
 
-      <div class="grid grid-cols-2 gap-2.5">
-        <label class="cursor-pointer bg-slate-50 hover:bg-slate-100 active:scale-[0.98] border border-slate-200 rounded-2xl p-2.5 flex items-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
-          <span class="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-700 shrink-0 shadow-xs">
-            <i data-lucide="camera" class="w-4 h-4"></i>
-          </span>
-          <span class="text-sm font-bold text-slate-900">${imagePreviewUrl ? '撮り直す' : '写真で見せる'}</span>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="cursor-pointer bg-[#F7F8FA] hover:bg-[#EFF1F5] active:scale-[0.98] rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
+          <i data-lucide="camera" class="w-5 h-5 text-[#374151] shrink-0"></i>
+          <span class="text-sm font-semibold text-[#111827]">${imagePreviewUrl ? '撮り直す' : '写真で見せる'}</span>
           <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden" ${isLoading ? 'disabled' : ''}>
         </label>
         <button type="button" id="ai-voice-btn" ${isLoading ? 'disabled' : ''} class="${
           isRecording
-            ? 'bg-red-600 text-white mic-recording border-red-600'
-            : 'bg-emerald-50/90 hover:bg-emerald-100 text-emerald-950 border-emerald-200'
-        } active:scale-[0.98] disabled:opacity-50 border rounded-2xl p-2.5 flex items-center gap-2.5 transition-all">
-          <span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-            isRecording ? 'bg-white/20 text-white' : 'bg-[#0b6e4f] text-white'
-          }">
-            <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-4 h-4"></i>
-          </span>
-          <span class="text-sm font-bold">${isRecording ? '停止して相談' : '声で話す'}</span>
+            ? 'bg-red-600 text-white mic-recording'
+            : 'bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B]'
+        } active:scale-[0.98] disabled:opacity-50 rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all">
+          <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-5 h-5 shrink-0"></i>
+          <span class="text-sm font-semibold">${isRecording ? '停止して相談' : '声で話す'}</span>
         </button>
       </div>
 
       ${
         imagePreviewUrl
-          ? `<div class="space-y-2">
-              <div class="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-                <img src="${imagePreviewUrl}" alt="撮影した商品" class="w-full max-h-36 object-contain mx-auto">
-                <button type="button" id="ai-clear-image-btn" class="absolute top-2 right-2 bg-slate-900/75 text-white p-1.5 rounded-full" aria-label="写真を削除">
+          ? `<div class="space-y-3 pt-1">
+              <div class="relative rounded-2xl overflow-hidden bg-[#F7F8FA]">
+                <img src="${imagePreviewUrl}" alt="撮影した商品" class="w-full max-h-40 object-contain mx-auto">
+                <button type="button" id="ai-clear-image-btn" class="absolute top-2.5 right-2.5 bg-[#111827]/70 text-white p-1.5 rounded-full" aria-label="写真を削除">
                   <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
                 </button>
               </div>
-              <div class="flex flex-wrap gap-1.5">
+              <div class="flex flex-wrap gap-2">
                 ${PHOTO_TAGS.map(
                   (tag) => `
-                  <button type="button" ${isLoading ? 'disabled' : ''} class="ai-photo-tag-btn px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors disabled:opacity-50 ${
+                  <button type="button" ${isLoading ? 'disabled' : ''} class="ai-photo-tag-btn px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
                     photoTag === tag
-                      ? 'bg-[#0b6e4f] text-white border-[#0b6e4f]'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      ? 'bg-[#0A6C3B] text-white'
+                      : 'bg-[#F7F8FA] text-[#374151] hover:bg-[#ECEFF3]'
                   }" data-tag="${escapeHTML(tag)}">${escapeHTML(tag)}</button>`
                 ).join('')}
               </div>
@@ -396,21 +404,21 @@ export const renderHomeHTML = ({
 
       ${
         isRecording || question
-          ? `<div class="rounded-xl bg-slate-50 border ${isRecording ? 'border-red-300' : 'border-slate-200'} p-3">
+          ? `<div class="rounded-2xl bg-[#F7F8FA] p-3.5">
               <div class="flex items-center justify-between gap-2 mb-1">
-                <span class="text-xs font-bold flex items-center gap-1.5 ${isRecording ? 'text-red-600' : 'text-slate-500'}">
+                <span class="text-xs font-medium flex items-center gap-1.5 ${isRecording ? 'text-red-600' : 'text-[#6B7280]'}">
                   ${isRecording ? '<span class="w-2 h-2 rounded-full bg-red-600 animate-pulse inline-block"></span>聞き取り中（終わったら停止）' : '話した内容'}
                 </span>
-                ${!isRecording && !isLoading ? `<button type="button" id="ai-clear-text-btn" class="text-xs text-slate-400 hover:text-slate-600">クリア</button>` : ''}
+                ${!isRecording && !isLoading ? `<button type="button" id="ai-clear-text-btn" class="text-xs text-[#6B7280] hover:text-[#111827]">クリア</button>` : ''}
               </div>
-              <p id="ai-transcript-text" class="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">${escapeHTML(question || 'そのまま話しかけてください…')}</p>
+              <p id="ai-transcript-text" class="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap">${escapeHTML(question || 'そのまま話しかけてください…')}</p>
             </div>`
           : ''
       }
 
       ${
         isLoading
-          ? `<div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-bold">
+          ? `<div class="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-[#EFF7F2] text-[#0A6C3B] text-sm font-semibold">
               <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
               <span>もっちが確認中...</span>
             </div>`
@@ -419,11 +427,11 @@ export const renderHomeHTML = ({
 
       ${
         errorMsg
-          ? `<div class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 space-y-2 leading-relaxed">
+          ? `<div class="text-sm text-red-700 bg-red-50 rounded-2xl p-3.5 space-y-2.5 leading-relaxed">
               <div>${escapeHTML(errorMsg)}</div>
               ${
                 question || imageBase64
-                  ? `<button type="button" id="ai-retry-btn" class="text-xs font-bold text-red-800 bg-white border border-red-300 px-3 py-1.5 rounded-lg hover:bg-red-50">もう一度送る</button>`
+                  ? `<button type="button" id="ai-retry-btn" class="text-xs font-semibold text-red-700 bg-white px-3.5 py-1.5 rounded-lg shadow-xs hover:bg-red-50">もう一度送る</button>`
                   : ''
               }
             </div>`
@@ -436,56 +444,62 @@ export const renderHomeHTML = ({
     <!-- Card 3: 7-Day No-Spend Streak Strip -->
     ${
       last7Days.length > 0
-        ? `<section class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm space-y-2.5" aria-label="直近7日の支出ペース">
+        ? `<section class="card-surface p-5 space-y-3.5" aria-label="直近7日の支出ペース">
             <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-bold text-slate-900">直近7日のペース</span>
-                <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 num">
-                  ${calData.currentStreak > 0 ? `${calData.currentStreak}日連続 支出ゼロ` : `支出ゼロ ${calData.noSpendCount}日`}
+              <div class="flex items-center gap-2.5">
+                <span class="text-sm font-bold text-[#111827]">直近7日のペース</span>
+                <span class="inline-flex items-center gap-1 text-xs font-semibold text-[#0A6C3B] num">
+                  <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                  <span>${calData.currentStreak > 0 ? `${calData.currentStreak}日連続 支出ゼロ` : `支出ゼロ ${calData.noSpendCount}日`}</span>
                 </span>
               </div>
-              <button type="button" class="nav-btn text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center" data-tab="calendar">
-                カレンダー <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+              <button type="button" class="nav-btn text-xs font-medium text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-0.5" data-tab="calendar">
+                <span>カレンダー</span>
+                <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
               </button>
             </div>
-            <div class="grid grid-cols-7 gap-1">${miniWeekHTML}</div>
+            <div class="grid grid-cols-7 gap-1.5">${miniWeekHTML}</div>
           </section>`
         : ''
     }
 
-    <!-- Card 4: Defense & Calendar Upcoming -->
-    <section class="bg-white rounded-2xl border border-slate-200/90 shadow-sm divide-y divide-slate-100 overflow-hidden" aria-label="防衛と予定">
-      <div class="p-3.5 flex items-center justify-between gap-2">
+    <!-- Card 4: Credit Shield & Calendar Upcoming -->
+    <section class="card-surface divide-y divide-[#F1F3F5] overflow-hidden" aria-label="防衛と予定">
+      <div class="p-5 flex items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
-            <span class="text-sm font-bold text-slate-900">翌月クレカ見込</span>
-            <span class="text-xs font-bold px-2 py-0.5 rounded-full border ${shieldBadgeStyle}">${escapeHTML(defense.shieldLabel)}</span>
+            <span class="text-xs font-medium text-[#6B7280]">翌月クレカ見込</span>
+            <span class="inline-flex items-center gap-1 text-xs font-semibold ${shieldTextColor}">
+              <span class="w-1.5 h-1.5 rounded-full ${shieldDotColor}"></span>
+              ${escapeHTML(defense.shieldLabel)}
+            </span>
           </div>
-          <div class="num text-sm font-bold text-slate-800 mt-1">
-            ${formatCurrency(defense.cardSpentTotal)} <span class="text-xs font-normal text-slate-500">/ 残業0上限 ${formatCurrency(defense.zeroOvertimeHardCeiling)}</span>
+          <div class="mt-1 flex items-baseline gap-1.5">
+            <span class="num text-lg font-bold text-[#111827]">${formatCurrency(defense.cardSpentTotal)}</span>
+            <span class="num text-xs text-[#6B7280]">/ 残業0上限 ${formatCurrency(defense.zeroOvertimeHardCeiling)}</span>
           </div>
         </div>
-        <button type="button" id="open-salary-modal-btn" class="shrink-0 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl">
+        <button type="button" id="open-salary-modal-btn" class="shrink-0 bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B] text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors">
           給料記録
         </button>
       </div>
 
-      <details class="group p-3.5" ${calendar.activeEvents.length > 0 ? 'open' : ''}>
+      <details class="group p-5" ${calendar.activeEvents.length > 0 ? 'open' : ''}>
         <summary class="flex items-center justify-between cursor-pointer">
-          <div class="flex items-center gap-2">
-            <span class="text-sm font-bold text-slate-900">カレンダー予定出費</span>
-            <span class="text-xs text-slate-500">（${calendar.activeEvents.length}件）</span>
+          <div class="flex items-center gap-1.5">
+            <span class="text-sm font-bold text-[#111827]">カレンダー予定出費</span>
+            <span class="text-xs text-[#6B7280]">${calendar.activeEvents.length}件</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <span class="num text-sm font-bold text-slate-900">${formatCurrency(calendar.inCycleTotal)}</span>
-            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180"></i>
+            <span class="num text-[15px] font-bold text-[#111827]">${formatCurrency(calendar.inCycleTotal)}</span>
+            <i data-lucide="chevron-down" class="w-4 h-4 text-[#9CA3AF] transition-transform group-open:rotate-180"></i>
           </div>
         </summary>
-        <div class="mt-2 pt-2 border-t border-slate-100">
+        <div class="mt-3 pt-2 border-t border-[#F1F3F5]">
           ${calendarListHTML}
-          <div class="mt-2.5 flex items-center justify-between text-xs text-slate-400">
+          <div class="mt-3 flex items-center justify-between text-xs text-[#9CA3AF]">
             <span>金額タップで見込額を変更</span>
-            <button type="button" id="quick-sync-gas-btn" class="font-bold text-slate-600 hover:text-slate-900 flex items-center gap-1">
+            <button type="button" id="quick-sync-gas-btn" class="font-medium text-[#4B5563] hover:text-[#111827] inline-flex items-center gap-1">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
               <span>同期</span>
             </button>
@@ -494,15 +508,16 @@ export const renderHomeHTML = ({
       </details>
     </section>
 
-    <!-- Card 5: Recent Transactions Preview (Color-Coded!) -->
-    <section class="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden" aria-label="最近の明細">
-      <div class="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between">
-        <span class="text-sm font-bold text-slate-900">最近の明細</span>
-        <button type="button" class="nav-btn text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center" data-tab="history">
-          すべて見る <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+    <!-- Card 5: Recent Transactions Preview -->
+    <section class="card-surface overflow-hidden" aria-label="最近の明細">
+      <div class="px-5 py-4 border-b border-[#F1F3F5] flex items-center justify-between">
+        <span class="text-sm font-bold text-[#111827]">最近の明細</span>
+        <button type="button" class="nav-btn text-xs font-medium text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-0.5" data-tab="history">
+          <span>すべて見る</span>
+          <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
         </button>
       </div>
-      <div class="divide-y divide-slate-100">${recentListHTML}</div>
+      <div class="divide-y divide-[#F1F3F5]">${recentListHTML}</div>
     </section>
   `;
 };

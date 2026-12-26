@@ -5,6 +5,7 @@ import {
   setGasWebAppUrl
 } from './config.js';
 import {
+  buildAutoClassifySuggestions,
   computeCockpitSummary,
   escapeHTML,
   formatCurrency,
@@ -123,14 +124,36 @@ const aiState = {
 const modalState = {
   confirm: { isOpen: false, message: '', onConfirm: null },
   alert: { isOpen: false, message: '' },
+  infoHelp: { isOpen: false, title: '', body: '' },
   editExp: { isOpen: false, expId: null, source: 'manual' },
   editCalEvent: { isOpen: false, eventId: null },
+  editFixed: { isOpen: false, fixedId: null },
+  autoClassify: { isOpen: false, scope: 'all', items: [] },
   editSpecial: { isOpen: false, stId: null },
   deleteCat: { isOpen: false, catId: null },
   importCsv: { isOpen: false, items: [], filter: 'new' },
   salary: { isOpen: false },
   budgetMode: { isOpen: false },
   visaReview: { isOpen: false, categoryDrafts: {} }
+};
+
+const INFO_HELP_TOPICS = {
+  base_salary: {
+    title: '残業ゼロ時の基本給手取り（月額）',
+    body: '残業代や休日出勤手当を一切含まない、基本給だけの手取り額を入力します。\n\nここを生活の基準にすることで、「来月は残業代が入るはず」という見込み買いを防ぎ、残業が少ない月でも赤字にならない家計を作れます。'
+  },
+  preemptive_savings: {
+    title: '先取り貯蓄（月額）',
+    body: '残業ゼロの基本給から、毎月ぜったいに先に貯金や投資へ回す金額です。\n\n【生活費の上限の計算式】\n基本給手取り − 毎月の固定費 − 先取り貯蓄 ＝ 今月使っていい変動費の上限'
+  },
+  buffer_target: {
+    title: '前払い目標額',
+    body: 'クレジットカードの引き落としに怯えず、1ヶ月分の生活費を丸ごと手元にストックしておくための目標額です（目安：手取り1ヶ月分）。\n\n残業代やボーナスを生活費に混ぜずこのクッションへ貯めていくと、「来月の給料で今月のカード代を払う」自転車操業から完全に抜け出せます。'
+  },
+  overtime_buffer: {
+    title: '残業代貯蓄（1ヶ月前払いクッション）',
+    body: '給料記録で入力した「残業代」と「手当・賞与」の累計です。\n\n生活費とは切り離して貯めておき、前払い目標額の100%達成を目指します。'
+  }
 };
 
 const refreshIcons = () => {
@@ -228,13 +251,33 @@ const updateSyncIcon = () => {
   refreshIcons();
 };
 
+const getNextCycle = (cycle) => {
+  let y = cycle.year;
+  let m = cycle.month + 1;
+  if (m > 12) {
+    m = 1;
+    y += 1;
+  }
+  return getCycle(getCycleFromYearMonth(y, m));
+};
+
 const checkAutoFixedCosts = () => {
   if (!appData?.fixedCosts?.length) return;
   const realCycle = getCycle(new Date());
   const cycleKey = realCycle.v1Key;
+  const cycleIsoKey = realCycle.key;
+  let fixedDefChanged = false;
   const toAdd = [];
 
   appData.fixedCosts.forEach((fc) => {
+    // Promote scheduled next-month amount change once we reach or pass its effective cycle
+    if (fc.scheduledAmount != null && fc.scheduledFromCycle && cycleIsoKey >= fc.scheduledFromCycle) {
+      fc.amount = Number(fc.scheduledAmount);
+      delete fc.scheduledAmount;
+      delete fc.scheduledFromCycle;
+      fixedDefChanged = true;
+    }
+
     const exists = appData.expenses.some(
       (e) =>
         !e.is_deleted &&
@@ -258,8 +301,8 @@ const checkAutoFixedCosts = () => {
     }
   });
 
-  if (toAdd.length > 0) {
-    appData.expenses = [...appData.expenses, ...toAdd];
+  if (toAdd.length > 0 || fixedDefChanged) {
+    if (toAdd.length > 0) appData.expenses = [...appData.expenses, ...toAdd];
     saveData();
   }
 };
@@ -347,29 +390,29 @@ const renderHeaderHTML = (summary) => {
     .join('');
 
   return `
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-3">
       <div class="flex items-center gap-1.5">
-        <h1 class="font-bold text-base text-slate-900 tracking-tight">KAKEIBO</h1>
+        <h1 class="font-bold text-base text-[#111827] tracking-tight">KAKEIBO</h1>
         <div id="header-sync-status" class="flex items-center justify-center"></div>
       </div>
-      <button type="button" class="nav-btn inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-xl border transition-colors ${
+      <button type="button" class="nav-btn inline-flex items-center gap-1 text-xs font-medium px-2 py-1.5 rounded-lg transition-colors ${
         activeTab === 'todo'
-          ? 'bg-slate-900 text-white border-slate-900'
-          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+          ? 'text-[#0A6C3B] bg-[#EFF7F2]'
+          : 'text-[#6B7280] hover:text-[#111827]'
       }" data-tab="todo">
-        <i data-lucide="list-todo" class="w-3.5 h-3.5"></i>
+        <i data-lucide="list-todo" class="w-4 h-4"></i>
         <span>リスト</span>
       </button>
     </div>
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1">
       <div class="relative">
-        <select id="cycle-select" class="text-sm font-bold bg-slate-100 hover:bg-slate-200/70 pl-3 pr-7 py-1.5 rounded-xl text-slate-800 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0b6e4f] transition-colors">${optionsHTML}</select>
-        <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <select id="cycle-select" class="text-sm font-semibold bg-white shadow-xs pl-3 pr-7 py-1.5 rounded-xl text-[#111827] appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0A6C3B] transition-colors">${optionsHTML}</select>
+        <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#9CA3AF] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
       </div>
       <button type="button" class="nav-btn w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
-        activeTab === 'settings' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+        activeTab === 'settings' ? 'text-[#0A6C3B] bg-[#EFF7F2]' : 'text-[#6B7280] hover:text-[#111827]'
       }" data-tab="settings" aria-label="設定">
-        <i data-lucide="settings" class="w-4 h-4"></i>
+        <i data-lucide="settings" class="w-[18px] h-[18px]"></i>
       </button>
     </div>`;
 };
@@ -387,18 +430,18 @@ const renderNavHTML = () => {
       if (item.isAction) {
         return `
           <div class="w-1/5 flex items-end justify-center relative -mb-2">
-            <button type="button" id="nav-quick-add-btn" class="nav-dome-btn bg-[#0b6e4f] hover:bg-[#07503a] active:scale-95 text-white flex items-center justify-center transition-transform" aria-label="収支を記録">
-              <i data-lucide="plus" class="w-8 h-8 stroke-[2.8]"></i>
+            <button type="button" id="nav-quick-add-btn" class="nav-dome-btn bg-[#0A6C3B] hover:bg-[#07532D] active:scale-95 text-white flex items-center justify-center transition-transform" aria-label="収支を記録">
+              <i data-lucide="plus" class="w-8 h-8 stroke-[2.4]"></i>
             </button>
           </div>`;
       }
       const isActive = activeTab === item.id;
       return `
         <button class="nav-btn flex flex-col items-center justify-center w-1/5 py-1 transition-colors ${
-          isActive ? 'text-[#0b6e4f]' : 'text-slate-400 hover:text-slate-700'
+          isActive ? 'text-[#0A6C3B]' : 'text-[#9CA3AF] hover:text-[#4B5563]'
         }" data-tab="${item.id}" aria-label="${item.label}">
           <i data-lucide="${item.icon}" class="w-5 h-5 mb-0.5"></i>
-          <span class="text-xs font-bold">${item.label}</span>
+          <span class="text-xs font-medium">${item.label}</span>
         </button>`;
     })
     .join('');
@@ -710,6 +753,140 @@ const renderModals = () => {
             <span class="font-bold text-slate-800">選択中: <strong id="csv-selected-count" class="num text-[#0b6e4f] text-base">${selectedCount}</strong>件</span>
           </div>
           <button id="exec-csv-import-btn" class="w-full bg-[#0b6e4f] hover:bg-[#07503a] text-white font-bold py-3.5 rounded-xl text-base">選択した項目を一括登録する</button>
+        </footer>
+      </div>`;
+  }
+
+  if (modalState.infoHelp.isOpen) {
+    html += `
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center z-50 p-5">
+        <article class="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <span class="w-7 h-7 rounded-full bg-[#EFF7F2] text-[#0A6C3B] flex items-center justify-center shrink-0">
+                <i data-lucide="info" class="w-4 h-4"></i>
+              </span>
+              <h3 class="font-bold text-base text-[#111827]">${escapeHTML(modalState.infoHelp.title)}</h3>
+            </div>
+            <button type="button" id="close-info-help-btn" class="p-1 text-[#9CA3AF] hover:text-[#111827]"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <p class="text-sm text-[#4B5563] leading-relaxed whitespace-pre-line">${escapeHTML(modalState.infoHelp.body)}</p>
+          <button type="button" id="ok-info-help-btn" class="w-full bg-[#111827] text-white py-3 rounded-2xl font-semibold text-sm">わかりました</button>
+        </article>
+      </div>`;
+  }
+
+  if (modalState.editFixed.isOpen) {
+    const fc = (appData.fixedCosts || []).find((f) => String(f.id) === String(modalState.editFixed.fixedId));
+    if (fc) {
+      const currCycle = getCycle(new Date());
+      const nextCycle = getNextCycle(currCycle);
+      const displayAmt = fc.scheduledAmount != null ? fc.scheduledAmount : fc.amount;
+      html += `
+        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/50 flex items-end sm:items-center justify-center z-50 sm:p-4">
+          <article class="bg-white rounded-t-3xl sm:rounded-3xl p-6 pb-safe w-full max-w-sm shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-lg text-[#111827]">固定費を変更</h3>
+              <button type="button" id="close-edit-fixed-btn" class="p-1.5 text-[#9CA3AF] hover:text-[#111827]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form id="edit-fixed-form" class="space-y-4">
+              <input type="hidden" id="edit-fixed-id" value="${escapeHTML(fc.id)}">
+              <div>
+                <label class="block text-xs font-medium text-[#6B7280] mb-1.5">項目名</label>
+                <input type="text" id="edit-fixed-name" value="${escapeHTML(fc.name)}" class="w-full p-3.5 rounded-2xl text-sm font-semibold bg-[#F7F8FA] text-[#111827]" required>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-[#6B7280] mb-1.5">変更後の月額</label>
+                  <input type="number" id="edit-fixed-amount" value="${escapeHTML(displayAmt)}" class="num w-full p-3.5 rounded-2xl text-base font-bold bg-[#F7F8FA] text-[#111827]" required>
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-[#6B7280] mb-1.5">引落日</label>
+                  <select id="edit-fixed-day" class="w-full p-3.5 rounded-2xl text-sm bg-[#F7F8FA] text-[#111827]">
+                    ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${Number(fc.withdrawalDay) === i + 1 ? 'selected' : ''}>${i + 1}日</option>`).join('')}
+                    <option value="99" ${Number(fc.withdrawalDay) === 99 ? 'selected' : ''}>月末</option>
+                  </select>
+                </div>
+              </div>
+              <div class="space-y-2">
+                <div class="text-xs font-medium text-[#6B7280]">いつから金額を変更しますか？</div>
+                <label class="flex items-start gap-3 p-3.5 rounded-2xl bg-[#F7F8FA] cursor-pointer">
+                  <input type="radio" name="fixed-apply-timing" value="this_month" class="mt-1 text-[#0A6C3B]" checked>
+                  <div>
+                    <div class="text-sm font-semibold text-[#111827]">当月度（${currCycle.label}）から変更</div>
+                    <div class="text-xs text-[#6B7280] mt-0.5">今月すでに計上済みの固定費も新しい金額へ即時更新します（過去月はそのまま）</div>
+                  </div>
+                </label>
+                <label class="flex items-start gap-3 p-3.5 rounded-2xl bg-[#F7F8FA] cursor-pointer">
+                  <input type="radio" name="fixed-apply-timing" value="next_month" class="mt-1 text-[#0A6C3B]">
+                  <div>
+                    <div class="text-sm font-semibold text-[#111827]">来月度（${nextCycle.label}）から変更</div>
+                    <div class="text-xs text-[#6B7280] mt-0.5">今月は今の金額（${formatCurrency(fc.amount)}）のまま残し、来月から新料金を適用します</div>
+                  </div>
+                </label>
+              </div>
+              <div class="flex gap-2.5 pt-1">
+                <button type="button" id="cancel-edit-fixed-btn" class="flex-1 bg-[#F7F8FA] py-3.5 rounded-2xl font-semibold text-sm text-[#4B5563]">キャンセル</button>
+                <button type="submit" class="flex-1 bg-[#0A6C3B] text-white py-3.5 rounded-2xl font-semibold text-sm">変更を保存</button>
+              </div>
+            </form>
+          </article>
+        </div>`;
+    }
+  }
+
+  if (modalState.autoClassify.isOpen) {
+    const scope = modalState.autoClassify.scope || 'all';
+    const items = modalState.autoClassify.items || [];
+    const selectedCount = items.filter((i) => i.selected && i.suggestedCategoryId !== 'unassigned').length;
+
+    const rowsHTML = items
+      .map((item) => {
+        const catOptions =
+          `<option value="unassigned">未分類のまま</option>` +
+          appData.categories
+            .filter((c) => c.type === 'variable')
+            .map(
+              (c) =>
+                `<option value="${c.id}" ${String(c.id) === String(item.suggestedCategoryId) ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
+            )
+            .join('');
+        return `
+          <div class="px-5 py-3.5 border-b border-[#F1F3F5] flex items-center gap-3 bg-white">
+            <input type="checkbox" class="ac-item-check w-5 h-5 text-[#0A6C3B] rounded shrink-0" data-id="${escapeHTML(item.id)}" ${item.selected ? 'checked' : ''}>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="num text-xs text-[#9CA3AF]">${escapeHTML(item.date || '')}</span>
+                <span class="num text-xs font-semibold text-[#111827]">${formatCurrency(item.amount)}</span>
+              </div>
+              <div class="text-sm font-semibold text-[#111827] truncate mt-0.5">${escapeHTML(item.label)}</div>
+              <div class="text-xs text-[#0A6C3B] truncate mt-0.5">${escapeHTML(item.reason)}</div>
+            </div>
+            <select class="ac-item-cat-select text-xs font-semibold rounded-xl p-2 w-28 bg-[#F7F8FA] text-[#111827] shrink-0" data-id="${escapeHTML(item.id)}">${catOptions}</select>
+          </div>`;
+      })
+      .join('');
+
+    html += `
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-[#F7F8FA] z-50 flex flex-col">
+        <header class="bg-white px-5 py-4 flex justify-between items-center shrink-0 shadow-xs">
+          <div>
+            <h3 class="font-bold text-base text-[#111827]">未分類の自動分類（${items.length}件）</h3>
+            <p class="text-xs text-[#6B7280] mt-0.5">過去の分類履歴・似た店舗名から予測しました</p>
+          </div>
+          <button type="button" id="close-auto-classify-btn" class="text-[#6B7280] p-1.5"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </header>
+        <div class="bg-white px-5 py-2.5 border-t border-[#F1F3F5] flex gap-2 shrink-0">
+          <button type="button" class="ac-scope-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold ${scope === 'cycle' ? 'bg-[#111827] text-white' : 'bg-[#F7F8FA] text-[#6B7280]'}" data-scope="cycle">表示中の月度のみ</button>
+          <button type="button" class="ac-scope-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold ${scope === 'all' ? 'bg-[#111827] text-white' : 'bg-[#F7F8FA] text-[#6B7280]'}" data-scope="all">全期間の未分類</button>
+        </div>
+        <div class="flex-1 overflow-y-auto bg-white mt-2">${rowsHTML || '<div class="p-10 text-center text-sm text-[#6B7280]">未分類の明細はありません</div>'}</div>
+        <footer class="bg-white p-5 shadow-[0_-4px_16px_rgba(17,24,39,0.05)] pb-safe shrink-0 space-y-3">
+          <div class="flex justify-between items-center text-sm">
+            <label class="flex items-center font-medium text-[#4B5563]"><input type="checkbox" id="ac-check-all" class="w-4 h-4 mr-2" ${selectedCount > 0 ? 'checked' : ''}>予測ありを全選択</label>
+            <span class="font-semibold text-[#111827]">適用対象: <strong id="ac-selected-count" class="num text-[#0A6C3B] text-base">${selectedCount}</strong>件</span>
+          </div>
+          <button type="button" id="exec-auto-classify-btn" class="w-full bg-[#0A6C3B] hover:bg-[#07532D] text-white font-semibold py-3.5 rounded-2xl text-sm transition-colors">選択した項目を一括分類する</button>
         </footer>
       </div>`;
   }
@@ -1484,6 +1661,94 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
+  // Info Help Tooltip ("i" button)
+  const infoBtn = e.target.closest('.info-help-btn');
+  if (infoBtn) {
+    const info = INFO_HELP_TOPICS[infoBtn.dataset.topic];
+    if (info) {
+      modalState.infoHelp = { isOpen: true, title: info.title, body: info.body };
+      renderModals();
+    }
+    return;
+  }
+  if (e.target.closest('#close-info-help-btn') || e.target.closest('#ok-info-help-btn')) {
+    modalState.infoHelp = { isOpen: false, title: '', body: '' };
+    renderModals();
+    return;
+  }
+
+  // History-Learning Auto-Classify Modal
+  const openAutoClassify = (scope = 'all') => {
+    const summary = getCurrentSummary();
+    const suggestions = buildAutoClassifySuggestions({
+      allExpenses: summary.allExpenses,
+      categories: appData.categories,
+      targetCycle: scope === 'cycle' ? summary.cycle : null
+    });
+    modalState.autoClassify = { isOpen: true, scope, items: suggestions };
+    renderModals();
+  };
+  if (e.target.closest('#open-auto-classify-btn')) {
+    const summary = getCurrentSummary();
+    const cycleSuggestions = buildAutoClassifySuggestions({
+      allExpenses: summary.allExpenses,
+      categories: appData.categories,
+      targetCycle: summary.cycle
+    });
+    openAutoClassify(cycleSuggestions.length > 0 ? 'cycle' : 'all');
+    return;
+  }
+  if (e.target.closest('#close-auto-classify-btn')) {
+    modalState.autoClassify = { isOpen: false, scope: 'all', items: [] };
+    renderModals();
+    return;
+  }
+  const acScopeBtn = e.target.closest('.ac-scope-btn');
+  if (acScopeBtn) {
+    openAutoClassify(acScopeBtn.dataset.scope);
+    return;
+  }
+  if (e.target.closest('#exec-auto-classify-btn')) {
+    const targets = (modalState.autoClassify.items || []).filter(
+      (i) => i.selected && i.suggestedCategoryId && String(i.suggestedCategoryId) !== 'unassigned'
+    );
+    if (targets.length === 0) {
+      showAlert('分類を適用する項目が選択されていません。');
+      return;
+    }
+    let manualChanged = false;
+    for (const item of targets) {
+      const parsedCat = Number(item.suggestedCategoryId) || item.suggestedCategoryId;
+      if (item.source === 'gmail_visa' && currentUser) {
+        await updateAutoExpenseDoc(currentUser.uid, item.id, { categoryId: parsedCat });
+      } else {
+        const target = appData.expenses.find((exp) => String(exp.id) === String(item.id));
+        if (target) {
+          target.categoryId = parsedCat;
+          manualChanged = true;
+        }
+      }
+    }
+    if (manualChanged) await saveData();
+    modalState.autoClassify = { isOpen: false, scope: 'all', items: [] };
+    showAlert(`${targets.length}件の未分類明細を一括分類しました。`);
+    updateView();
+    return;
+  }
+
+  // Fixed Cost Edit Modal (This Month vs Next Month)
+  const editFixedBtn = e.target.closest('.edit-fixed-btn');
+  if (editFixedBtn) {
+    modalState.editFixed = { isOpen: true, fixedId: editFixedBtn.dataset.id };
+    renderModals();
+    return;
+  }
+  if (e.target.closest('#close-edit-fixed-btn') || e.target.closest('#cancel-edit-fixed-btn')) {
+    modalState.editFixed = { isOpen: false, fixedId: null };
+    renderModals();
+    return;
+  }
+
   const delFixed = e.target.closest('.del-fixed-btn');
   if (delFixed) {
     showConfirm('この固定費を削除しますか？', () => {
@@ -1580,6 +1845,83 @@ document.body.addEventListener('submit', async (e) => {
     };
     await saveData();
     showAlert('基本給オンリー防衛ラインを保存しました。');
+    updateView();
+    return;
+  }
+
+  if (e.target.id === 'edit-fixed-form') {
+    const id = document.getElementById('edit-fixed-id').value;
+    const name = document.getElementById('edit-fixed-name').value.trim();
+    const newAmount = parseInt(document.getElementById('edit-fixed-amount').value, 10);
+    const withdrawalDay = parseInt(document.getElementById('edit-fixed-day').value, 10);
+    const timing = document.querySelector('input[name="fixed-apply-timing"]:checked')?.value || 'this_month';
+    if (!name || isNaN(newAmount) || newAmount < 0 || isNaN(withdrawalDay)) return;
+
+    const fc = (appData.fixedCosts || []).find((f) => String(f.id) === String(id));
+    if (!fc) return;
+
+    const realCycle = getCycle(new Date());
+    const nextCycle = getNextCycle(realCycle);
+    fc.name = name;
+    fc.withdrawalDay = withdrawalDay;
+
+    if (timing === 'this_month') {
+      fc.amount = newAmount;
+      delete fc.scheduledAmount;
+      delete fc.scheduledFromCycle;
+      // Update current cycle's auto-added fixed expense immediately (past cycles stay intact!)
+      let updatedExisting = false;
+      appData.expenses.forEach((exp) => {
+        if (
+          !exp.is_deleted &&
+          exp.isAutoAdded &&
+          exp.cycleKey === realCycle.v1Key &&
+          String(exp.fixedCostId) === String(fc.id)
+        ) {
+          exp.amount = newAmount;
+          exp.name = name;
+          exp.memo = `${realCycle.month}月度 ${withdrawalDay === 99 ? '月末' : withdrawalDay + '日'}引き落とし`;
+          updatedExisting = true;
+        }
+      });
+      if (!updatedExisting) {
+        appData.expenses.push({
+          id: generateUUID(),
+          date: formatDate(realCycle.startDate),
+          categoryId: 'fixed_auto',
+          fixedCostId: fc.id,
+          name,
+          amount: newAmount,
+          type: 'fixed',
+          memo: `${realCycle.month}月度 ${withdrawalDay === 99 ? '月末' : withdrawalDay + '日'}引き落とし`,
+          isAutoAdded: true,
+          cycleKey: realCycle.v1Key
+        });
+      }
+      await saveData();
+      modalState.editFixed = { isOpen: false, fixedId: null };
+      showAlert(`「${name}」を当月度（${realCycle.label}）から ${formatCurrency(newAmount)} に変更しました。`);
+    } else {
+      // Keep current cycle at old amount; schedule new amount starting next cycle!
+      fc.scheduledAmount = newAmount;
+      fc.scheduledFromCycle = nextCycle.key;
+      // If next cycle's auto-added fixed expense already exists, update it too
+      appData.expenses.forEach((exp) => {
+        if (
+          !exp.is_deleted &&
+          exp.isAutoAdded &&
+          exp.cycleKey === nextCycle.v1Key &&
+          String(exp.fixedCostId) === String(fc.id)
+        ) {
+          exp.amount = newAmount;
+          exp.name = name;
+          exp.memo = `${nextCycle.month}月度 ${withdrawalDay === 99 ? '月末' : withdrawalDay + '日'}引き落とし`;
+        }
+      });
+      await saveData();
+      modalState.editFixed = { isOpen: false, fixedId: null };
+      showAlert(`「${name}」は来月度（${nextCycle.label}）から ${formatCurrency(newAmount)} に変更されます。当月度は変更されません。`);
+    }
     updateView();
     return;
   }
@@ -1808,6 +2150,40 @@ document.body.addEventListener('change', async (e) => {
       renderModals();
     } catch (err) {
       showAlert(err.message || 'CSVの読み込みに失敗しました');
+    }
+    return;
+  }
+
+  if (e.target.classList.contains('ac-item-check')) {
+    const item = modalState.autoClassify.items.find((i) => String(i.id) === String(e.target.dataset.id));
+    if (item) item.selected = e.target.checked;
+    const countEl = document.getElementById('ac-selected-count');
+    if (countEl) {
+      countEl.textContent = String(
+        modalState.autoClassify.items.filter((i) => i.selected && i.suggestedCategoryId !== 'unassigned').length
+      );
+    }
+    return;
+  }
+  if (e.target.id === 'ac-check-all') {
+    const checked = e.target.checked;
+    modalState.autoClassify.items.forEach((i) => {
+      i.selected = checked && String(i.suggestedCategoryId) !== 'unassigned';
+    });
+    renderModals();
+    return;
+  }
+  if (e.target.classList.contains('ac-item-cat-select')) {
+    const item = modalState.autoClassify.items.find((i) => String(i.id) === String(e.target.dataset.id));
+    if (item) {
+      item.suggestedCategoryId = e.target.value;
+      item.selected = e.target.value !== 'unassigned';
+    }
+    const countEl = document.getElementById('ac-selected-count');
+    if (countEl) {
+      countEl.textContent = String(
+        modalState.autoClassify.items.filter((i) => i.selected && i.suggestedCategoryId !== 'unassigned').length
+      );
     }
     return;
   }

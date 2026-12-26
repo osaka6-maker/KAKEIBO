@@ -1,11 +1,13 @@
 :root {
-  --brand: #0b6e4f;
-  --brand-dark: #07503a;
-  --canvas: #f3f5f8;
-  --surface: #ffffff;
-  --ink: #0f172a;
-  --muted: #64748b;
-  --border: #e2e8f0;
+  --brand: #0A6C3B;
+  --brand-dark: #07532D;
+  --brand-soft: #EFF7F2;
+  --canvas: #F7F8FA;
+  --surface: #FFFFFF;
+  --ink: #111827;
+  --muted: #6B7280;
+  --subtle: #9CA3AF;
+  --hairline: #F1F3F5;
 }
 
 body {
@@ -13,14 +15,46 @@ body {
   background-color: #0f172a;
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 input, select, textarea {
   font-size: 16px !important;
 }
 
+/* Refined Inter tabular numerals for financial figures */
 .num {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Roboto", sans-serif;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Unified thin-stroke Lucide outline icons */
+.lucide {
+  stroke-width: 1.75;
+}
+
+/* Borderless modern FinTech card surface (Zaim / MoneyForward / Kyash inspired) */
+.card-surface {
+  background-color: var(--surface);
+  border-radius: 22px;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.03), 0 6px 20px rgba(17, 24, 39, 0.035);
+}
+
+/* Airy white/off-white hero card with subtle tonal sheen (NO heavy solid dark fill!) */
+.hero-card-good {
+  background: linear-gradient(165deg, #FFFFFF 0%, #F7FBF9 100%);
+  box-shadow: 0 2px 6px rgba(10, 108, 59, 0.04), 0 10px 28px rgba(17, 24, 39, 0.055);
+}
+
+.hero-card-warn {
+  background: linear-gradient(165deg, #FFFFFF 0%, #FFFBF5 100%);
+  box-shadow: 0 2px 6px rgba(180, 83, 9, 0.04), 0 10px 28px rgba(17, 24, 39, 0.055);
+}
+
+.hero-card-danger {
+  background: linear-gradient(165deg, #FFFFFF 0%, #FFF8F8 100%);
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.04), 0 10px 28px rgba(17, 24, 39, 0.055);
 }
 
 ::-webkit-scrollbar {
@@ -29,17 +63,17 @@ input, select, textarea {
 
 .custom-scrollbar::-webkit-scrollbar {
   display: block;
-  height: 6px;
-  width: 6px;
+  height: 5px;
+  width: 5px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #F3F4F6;
   border-radius: 4px;
 }
 
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #D1D5DB;
   border-radius: 4px;
 }
 
@@ -59,18 +93,6 @@ input, select, textarea {
 
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-}
-
-.hero-card-good {
-  background: linear-gradient(150deg, #0a4f3b 0%, #0b6e4f 60%, #0e7c5b 100%);
-}
-
-.hero-card-warn {
-  background: linear-gradient(150deg, #7c2d12 0%, #9a3412 60%, #b45309 100%);
-}
-
-.hero-card-danger {
-  background: linear-gradient(150deg, #7f1d1d 0%, #991b1b 60%, #b91c1c 100%);
 }
 
 /* Gentle squishy mochi animations */
@@ -105,19 +127,19 @@ input, select, textarea {
   animation: mascotBlink 4.6s ease-in-out infinite;
 }
 
-/* Rising bottom-edge half-circle Quick-Record button (large, crisp white halo, thumb-friendly) */
+/* Rising bottom-edge half-circle Quick-Record button (primary accent focal point) */
 .nav-dome-btn {
   width: 92px;
   height: 60px;
   border-radius: 9999px 9999px 0 0;
   margin-top: -20px;
   padding-top: 4px;
-  border: 3px solid #ffffff;
+  border: 3px solid #FFFFFF;
   border-bottom: 0;
-  box-shadow: 0 -4px 14px rgba(11, 110, 79, 0.26);
+  box-shadow: 0 -4px 16px rgba(10, 108, 59, 0.22);
 }
 
-/* Crisp speech bubble tail pointing right toward Mocchi */
+/* Soft speech bubble tail pointing right toward Mocchi */
 .mocchi-bubble {
   position: relative;
 }
@@ -131,11 +153,11 @@ input, select, textarea {
   height: 0;
   border-top: 6px solid transparent;
   border-bottom: 6px solid transparent;
-  border-left: 7px solid rgba(255, 255, 255, 0.94);
+  border-left: 7px solid #F3F5F8;
 }
 
 @keyframes pulseRing {
-  0% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); }
+  0% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.4); }
   70% { transform: scale(1); box-shadow: 0 0 0 12px rgba(220, 38, 38, 0); }
   100% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
 }

@@ -759,3 +759,207 @@ export const computeCycleCalendarData = ({ cycle, cycleExpenses = [], calendarEv
     longestStreak
   };
 };
+
+/**
+ * History-Learning Auto-Categorization Engine
+ * Learns from user's already-categorized expenses (exact merchant, brand token, bigram similarity)
+ * and falls back to built-in merchant keyword rules to classify unassigned expenses automatically.
+ */
+const normalizeMerchantKey = (str) => {
+  return String(str || '')
+    .normalize('NFKC')
+    .replace(/\s*\(VISA自動\)\s*/gi, '')
+    .replace(/\/NFC$/i, '')
+    .replace(/[\s　・\-_()/]+/g, '')
+    .toUpperCase()
+    .trim();
+};
+
+const toBigrams = (str) => {
+  const s = normalizeMerchantKey(str);
+  const set = new Set();
+  for (let i = 0; i < s.length - 1; i++) {
+    set.add(s.slice(i, i + 2));
+  }
+  return set;
+};
+
+const bigramSimilarity = (a, b) => {
+  const setA = toBigrams(a);
+  const setB = toBigrams(b);
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let inter = 0;
+  setA.forEach((bg) => {
+    if (setB.has(bg)) inter += 1;
+  });
+  return (2 * inter) / (setA.size + setB.size);
+};
+
+const guessCategoryByBuiltinRules = (rawText, variableCategories) => {
+  const upper = normalizeMerchantKey(rawText);
+  if (!upper) return null;
+
+  const findCat = (kws) => {
+    for (const kw of kws) {
+      const hit = variableCategories.find((c) => String(c.name).toUpperCase().includes(kw.toUpperCase()));
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const rules = [
+    { match: ['AMAZON', 'アマゾン', 'AMZN'], cats: ['Amazon', '日用品', 'その他'] },
+    { match: ['SEVEN', 'セブン', 'LAWSON', 'ローソン', 'FAMILYMART', 'ファミマ', 'ファミリーマート', 'MINISTOP', 'ミニストップ'], cats: ['コンビニ', '食費'] },
+    { match: ['AEON', 'イオン', 'OKUWA', 'オークワ', 'ラムー', 'LAMU', 'MAXVALU', 'マックスバリュ', 'サンシ', 'SANSHI', 'ギユ', 'Aコープ', 'スーパー', 'SUPER', '業務スーパー', '霜ふり'], cats: ['スーパー', '食費'] },
+    { match: ['ENEOS', 'エネオス', 'IDEMITSU', '出光', 'COSMO', 'コスモ', '給油', '松阪立田', '御浜SS', 'ETC', 'イエローハット', 'オートバックス', 'ガソリン'], cats: ['車', '交通'] },
+    { match: ['スマートEX', '近鉄', 'PASMO', 'SUICA', 'タッチ決済交通', 'WILLER', 'JR東日本', 'JR東海', '新幹線', '切符', '駐車場'], cats: ['交通', '車'] },
+    { match: ['東邦ガス', '東邦液化ガス', '中部電力', 'ガス', 'デンキ', '電気', '電力', '水道', '上下水道', 'ジヨウゲスイドウ'], cats: ['光熱', '水道'] },
+    { match: ['WELCIA', 'ウエルシア', 'DAISO', 'ダイソー', 'セリア', 'コメリ', 'スギ薬局', 'SUGI', '薬局', 'DRUG', 'ドラッグ', 'カインズ', 'ニトリ', '無印'], cats: ['日用品', 'スーパー'] },
+    { match: ['ワークマン', 'ユニクロ', 'UNIQLO', 'ジーユー', 'GU', '散髪', '理容', '美容', 'カット', '病院', 'クリニック', '歯科', '薬'], cats: ['被服', '理美容', '健康', '医療', '日用品'] },
+    { match: ['バドミントン', 'ヨネックス', 'YONEX', '体育館', 'シャトル', 'スポーツ'], cats: ['バドミントン', '趣味'] },
+    { match: ['STARBUCKS', 'スターバックス', 'DOUTOR', 'ドトール', 'コメダ', 'MCDONALD', 'マクドナルド', 'モスバーガー', 'SUKIYA', 'すき家', '松屋', '吉野家', 'なか卯', '丸亀製麺', 'バーガーキング', 'しゃぶ葉', 'RYOURI', '嘉興飯店', 'TSUKINOSAGI', '月のうさぎ', 'CAFE', 'カフェ', 'ラーメン', 'らーめん', '食堂', 'うどん', 'そば', '寿司', 'スシロー', 'くら寿司'], cats: ['外食', '食費'] },
+    { match: ['居酒屋', '飲み会', '笑和', '恵比寿', '鳥貴族', '焼き鳥', '焼肉'], cats: ['交際', '外食'] }
+  ];
+
+  for (const r of rules) {
+    if (r.match.some((m) => upper.includes(normalizeMerchantKey(m)))) {
+      const cat = findCat(r.cats);
+      if (cat) return { categoryId: cat.id, categoryName: cat.name, reason: '店舗名から推測', confidence: 0.72 };
+    }
+  }
+  return null;
+};
+
+export const buildAutoClassifySuggestions = ({
+  allExpenses = [],
+  categories = [],
+  targetCycle = null
+}) => {
+  const variableCategories = (categories || []).filter((c) => c.type === 'variable');
+  const validCatMap = new Map(variableCategories.map((c) => [String(c.id), c]));
+
+  // 1. Learn from all already-categorized variable expenses
+  const exactVotes = new Map(); // normName -> Map(catId -> { count, sampleLabel })
+  const historySamples = []; // [{ norm, rawLabel, catId }]
+
+  (allExpenses || []).forEach((e) => {
+    if (!e || e.is_deleted || e.type === 'fixed' || e.type === 'income') return;
+    const cid = String(e.categoryId ?? 'unassigned');
+    if (cid === 'unassigned' || !validCatMap.has(cid)) return;
+    const raw = String(e.merchant || e.memo || '').replace(/\s*\(VISA自動\)\s*/g, '').trim();
+    const norm = normalizeMerchantKey(raw);
+    if (norm.length < 2) return;
+
+    if (!exactVotes.has(norm)) exactVotes.set(norm, new Map());
+    const vMap = exactVotes.get(norm);
+    const prev = vMap.get(cid) || { count: 0, sampleLabel: raw };
+    vMap.set(cid, { count: prev.count + 1, sampleLabel: raw });
+    historySamples.push({ norm, rawLabel: raw, catId: cid });
+  });
+
+  // Deduplicate history samples per (norm, catId) keeping frequency weight
+  const uniqueHistory = [];
+  exactVotes.forEach((vMap, norm) => {
+    let bestCid = null;
+    let bestCount = 0;
+    let bestLabel = '';
+    vMap.forEach((info, cid) => {
+      if (info.count > bestCount) {
+        bestCount = info.count;
+        bestCid = cid;
+        bestLabel = info.sampleLabel;
+      }
+    });
+    if (bestCid) uniqueHistory.push({ norm, catId: bestCid, count: bestCount, sampleLabel: bestLabel });
+  });
+
+  const predictFor = (exp) => {
+    const raw = String(exp.merchant || exp.memo || '').replace(/\s*\(VISA自動\)\s*/g, '').trim();
+    const norm = normalizeMerchantKey(raw);
+    if (!norm) return null;
+
+    // Step A: Exact normalized match from user's own categorized history
+    if (exactVotes.has(norm)) {
+      let bestCid = null;
+      let bestCount = 0;
+      let sampleLabel = '';
+      exactVotes.get(norm).forEach((info, cid) => {
+        if (info.count > bestCount) {
+          bestCount = info.count;
+          bestCid = cid;
+          sampleLabel = info.sampleLabel;
+        }
+      });
+      if (bestCid && validCatMap.has(bestCid)) {
+        const cat = validCatMap.get(bestCid);
+        return {
+          categoryId: cat.id,
+          categoryName: cat.name,
+          reason: `過去履歴と一致（${sampleLabel.slice(0, 12)}）`,
+          confidence: 0.98
+        };
+      }
+    }
+
+    // Step B: Containment / brand prefix match OR bigram similarity against categorized history
+    let bestMatch = null;
+    let bestScore = 0;
+    for (const h of uniqueHistory) {
+      let score = 0;
+      if (norm.length >= 3 && h.norm.length >= 3) {
+        if (norm.includes(h.norm) || h.norm.includes(norm)) {
+          const shorter = Math.min(norm.length, h.norm.length);
+          const longer = Math.max(norm.length, h.norm.length);
+          score = 0.78 + 0.16 * (shorter / longer);
+        } else {
+          score = bigramSimilarity(norm, h.norm);
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = h;
+      }
+    }
+
+    if (bestMatch && bestScore >= 0.45 && validCatMap.has(bestMatch.catId)) {
+      const cat = validCatMap.get(bestMatch.catId);
+      return {
+        categoryId: cat.id,
+        categoryName: cat.name,
+        reason: `類似履歴から予測（${bestMatch.sampleLabel.slice(0, 12)}）`,
+        confidence: Math.round(bestScore * 100) / 100
+      };
+    }
+
+    // Step C: Built-in merchant keyword rules
+    return guessCategoryByBuiltinRules(raw, variableCategories);
+  };
+
+  // 2. Collect unassigned variable expenses
+  const targetList = (allExpenses || []).filter((e) => {
+    if (!e || e.is_deleted || e.type === 'fixed' || e.type === 'income') return false;
+    const cid = String(e.categoryId ?? 'unassigned');
+    if (cid !== 'unassigned' && validCatMap.has(cid)) return false;
+    if (targetCycle && e.date) {
+      const c = getCycle(e.date);
+      if (c.key !== targetCycle.key) return false;
+    }
+    return true;
+  });
+
+  return targetList
+    .sort((a, b) => parseLocalDate(b.date) - parseLocalDate(a.date))
+    .map((exp) => {
+      const pred = predictFor(exp);
+      return {
+        id: exp.id,
+        source: exp.source || 'manual',
+        date: exp.date,
+        label: String(exp.memo || exp.merchant || '未入力').replace(/\s*\(VISA自動\)\s*/g, '').replace(/／ＮＦＣ$/g, '').trim(),
+        amount: Number(exp.amount) || 0,
+        suggestedCategoryId: pred ? pred.categoryId : 'unassigned',
+        reason: pred ? pred.reason : '一致候補なし（手動選択）',
+        selected: Boolean(pred)
+      };
+    });
+};

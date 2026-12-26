@@ -15,40 +15,43 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/app.css">
 </head>
-<body class="bg-slate-900 h-[100dvh] w-full flex justify-center overflow-hidden">
+<body class="bg-[#0f172a] h-[100dvh] w-full flex justify-center overflow-hidden">
 
   <!-- Strict Single-User Login Screen -->
-  <section id="login-screen" class="absolute inset-0 z-50 bg-[#f3f5f8] flex flex-col items-center justify-center p-5" aria-label="ログイン画面">
-    <article class="bg-white p-8 rounded-3xl shadow-sm border border-slate-200 text-center max-w-sm w-full">
-      <div class="w-16 h-16 bg-emerald-50 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto mb-5 border border-emerald-100">
-        <i data-lucide="wallet" class="w-8 h-8"></i>
+  <section id="login-screen" class="absolute inset-0 z-50 bg-[#F7F8FA] flex flex-col items-center justify-center p-6" aria-label="ログイン画面">
+    <article class="card-surface p-8 text-center max-w-sm w-full">
+      <div class="w-14 h-14 bg-[#EFF7F2] text-[#0A6C3B] rounded-2xl flex items-center justify-center mx-auto mb-5">
+        <i data-lucide="wallet" class="w-7 h-7"></i>
       </div>
-      <h1 class="text-2xl font-bold text-slate-900 mb-2 tracking-tight">KAKEIBO</h1>
-      <p class="text-sm text-slate-500 mb-7 leading-relaxed">あと使える金額と1日あたりの目安を<br>ひと目で確認できる専用家計簿</p>
-      <div id="login-error" class="hidden mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium text-left"></div>
-      <button id="login-btn" class="w-full bg-white border border-slate-300 text-slate-800 font-bold text-base py-3.5 px-4 rounded-xl flex items-center justify-center hover:bg-slate-50 active:bg-slate-100 transition-colors">
+      <h1 class="text-2xl font-bold text-[#111827] mb-2 tracking-tight">KAKEIBO</h1>
+      <p class="text-sm text-[#6B7280] mb-7 leading-relaxed">あと使える金額と1日あたりの目安を<br>ひと目で確認できる専用家計簿</p>
+      <div id="login-error" class="hidden mb-4 p-3.5 rounded-xl bg-red-50 text-red-700 text-sm font-medium text-left"></div>
+      <button id="login-btn" class="w-full bg-white text-[#111827] font-semibold text-base py-3.5 px-4 rounded-2xl flex items-center justify-center shadow-sm hover:bg-[#F7F8FA] transition-colors border border-[#E5E7EB]">
         <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" class="w-5 h-5 mr-3" alt="Google">
         Googleアカウントでログイン
       </button>
     </article>
   </section>
 
-  <!-- Main App Shell (No overlapping FAB — Quick Record is in bottom nav center!) -->
-  <div id="app-container" class="w-full max-w-md bg-[#f3f5f8] h-full flex flex-col relative shadow-2xl overflow-hidden hidden">
-    <header id="header" class="bg-white px-3.5 py-2.5 z-10 flex justify-between items-center border-b border-slate-200 shrink-0"></header>
+  <!-- Main App Shell -->
+  <div id="app-container" class="w-full max-w-md bg-[#F7F8FA] h-full flex flex-col relative shadow-2xl overflow-hidden hidden">
+    <header id="header" class="bg-[#F7F8FA]/95 backdrop-blur-md px-5 py-3 z-10 flex justify-between items-center shrink-0"></header>
 
-    <main id="main" class="flex-1 overflow-hidden relative bg-[#f3f5f8]">
-      <section id="tab-home" class="h-full overflow-y-auto overflow-x-hidden pb-12 px-3.5 pt-3 space-y-3 hidden" aria-label="ホーム"></section>
-      <section id="tab-calendar" class="h-full overflow-y-auto overflow-x-hidden pb-12 px-3.5 pt-3 space-y-3 hidden" aria-label="カレンダー"></section>
-      <section id="tab-history" class="h-full overflow-y-auto overflow-x-hidden pb-12 px-3.5 pt-3 space-y-3 hidden" aria-label="明細"></section>
-      <section id="tab-yearly" class="h-full overflow-y-auto overflow-x-hidden pb-12 px-3.5 pt-3 space-y-3 hidden" aria-label="分析"></section>
-      <section id="tab-todo" class="h-full overflow-y-auto overflow-x-hidden pb-12 px-3.5 pt-3 space-y-3 hidden" aria-label="買い物リスト"></section>
-      <section id="tab-settings" class="h-full overflow-y-auto overflow-x-hidden pb-12 px-3.5 pt-3 space-y-3 hidden" aria-label="設定"></section>
+    <main id="main" class="flex-1 overflow-hidden relative bg-[#F7F8FA]">
+      <section id="tab-home" class="h-full overflow-y-auto overflow-x-hidden pb-14 px-4 pt-1 space-y-4 hidden" aria-label="ホーム"></section>
+      <section id="tab-calendar" class="h-full overflow-y-auto overflow-x-hidden pb-14 px-4 pt-1 space-y-4 hidden" aria-label="カレンダー"></section>
+      <section id="tab-history" class="h-full overflow-y-auto overflow-x-hidden pb-14 px-4 pt-1 space-y-4 hidden" aria-label="明細"></section>
+      <section id="tab-yearly" class="h-full overflow-y-auto overflow-x-hidden pb-14 px-4 pt-1 space-y-4 hidden" aria-label="分析"></section>
+      <section id="tab-todo" class="h-full overflow-y-auto overflow-x-hidden pb-14 px-4 pt-1 space-y-4 hidden" aria-label="買い物リスト"></section>
+      <section id="tab-settings" class="h-full overflow-y-auto overflow-x-hidden pb-14 px-4 pt-1 space-y-4 hidden" aria-label="設定"></section>
     </main>
 
-    <nav id="nav" class="bg-white border-t border-slate-200 w-full px-1 pt-1.5 pb-safe flex justify-between items-end z-20 shrink-0 relative overflow-visible" aria-label="メインナビゲーション"></nav>
+    <nav id="nav" class="bg-white/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.05)] w-full px-2 pt-2 pb-safe flex justify-between items-end z-20 shrink-0 relative overflow-visible" aria-label="メインナビゲーション"></nav>
     <aside id="modals" class="relative z-50" aria-label="モーダル"></aside>
   </div>
 
