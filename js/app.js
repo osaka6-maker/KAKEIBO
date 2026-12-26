@@ -1720,7 +1720,8 @@ document.body.addEventListener('click', async (e) => {
         if (!item.todoistId) return true;
         return remoteIds.has(String(item.todoistId));
       });
-      if (appData.todoList.length !== beforeLen) updated = true;
+      const removed = Math.max(0, beforeLen - appData.todoList.length);
+      if (removed > 0) updated = true;
 
       tasks.forEach((t) => {
         const existing = appData.todoList.find(
@@ -1747,8 +1748,15 @@ document.body.addEventListener('click', async (e) => {
         await saveData();
         refreshMocchiComment();
       }
+      const syncedTotal = appData.todoList.filter((t) => isShoppingListTodo(t) && t.todoistId).length;
+      const diffParts = [`新規送信：${pushed}件`, `新規取得：${added}件`];
+      if (removed > 0) diffParts.push(`完了反映：${removed}件`);
+      const extraNote =
+        pushed === 0 && added === 0 && removed === 0
+          ? '\nすでに最新の状態です（KAKEIBOで「追加」した項目は登録時に自動でTodoistへ送信されています）。'
+          : '';
       showAlert(
-        `Todoist（#${SHOPPING_TAG}）と同期しました。\nTodoistへ送信：${pushed}件 / Todoistから取得：${added}件`
+        `Todoist（@${SHOPPING_TAG}）と同期しました。\n同期済の項目：${syncedTotal}件\n${diffParts.join(' / ')}${extraNote}`
       );
     } catch (err) {
       showAlert(err.message || 'Todoistとの同期に失敗しました');
