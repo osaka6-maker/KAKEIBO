@@ -92,15 +92,15 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     let lineChartSVG = '';
     if (plotted.length >= 2) {
       const W = 340;
-      const H = 212;
+      const H = 224;
       const padL = 40;
       const padR = 16;
-      const padT = 28;
+      const padT = 32;
       const padB = 28;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
 
-      // Aggregate category totals across plotted months to order stacked layers cleanly
+      // Aggregate category totals across plotted months
       const catTotals = {};
       plotted.forEach((m) => {
         Object.entries(m.byCategory).forEach(([cid, amt]) => {
@@ -117,23 +117,25 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
           return { id: cid, name, color: style.chartColor, isFixed: false, isUnassigned: false };
         });
 
+      // Stack order (bottom -> top): Fixed (if included) -> Unassigned (neutral slate base) -> Colored categories!
+      // Putting unassigned at the base avoids a washed-out "floating gap" between colored layers and the top line!
       const stackSeries = [];
       if (includeFixedCostsInChart && plotted.some((m) => m.fixed > 0)) {
-        stackSeries.push({ id: 'fixed', name: '固定費', color: '#94a3b8', isFixed: true, isUnassigned: false });
+        stackSeries.push({ id: 'fixed', name: '固定費', color: '#64748b', isFixed: true, isUnassigned: false });
       }
-      stackSeries.push(...assignedCats);
       if ((catTotals.unassigned || 0) > 0) {
         stackSeries.push({ id: 'unassigned', name: '未分類', color: '#cbd5e1', isFixed: false, isUnassigned: true });
       }
+      stackSeries.push(...assignedCats);
 
       const vals = plotted.map((p) => p.val);
-      const maxY = Math.max(20000, ...vals, avgVal) * 1.15;
+      const maxY = Math.max(20000, ...vals, avgVal) * 1.18;
       const xFor = (i) => padL + (i / (plotted.length - 1)) * plotW;
       const yFor = (v) => padT + plotH - (v / maxY) * plotH;
 
-      // 3 horizontal gridlines
+      // 3 clean horizontal gridlines
       const midTick = Math.round(maxY / 2 / 10000) * 10000;
-      const topTick = Math.round((maxY * 0.9) / 10000) * 10000;
+      const topTick = Math.round((maxY * 0.88) / 10000) * 10000;
       const yTicks = [0, midTick, topTick];
       const gridLinesSVG = yTicks
         .map((tv) => {
@@ -145,7 +147,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
         })
         .join('');
 
-      // Compute cumulative stacked area polygons + dividing boundary lines
+      // Clean opaque stacked area bands separated by crisp thin white hairlines (zero floating gap!)
       const cumulative = plotted.map(() => 0);
       const stackedBandsSVG = stackSeries
         .map((series) => {
@@ -164,36 +166,33 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
             .join(' ');
 
           return `
-            <polygon points="${topStr} ${bottomRevStr}" fill="${series.color}" fill-opacity="${series.isUnassigned ? '0.55' : '0.72'}"/>
-            <polyline points="${topStr}" fill="none" stroke="${series.color}" stroke-width="1.2" stroke-linejoin="round"/>
+            <polygon points="${topStr} ${bottomRevStr}" fill="${series.color}" fill-opacity="${series.isUnassigned ? '0.88' : '0.85'}"/>
+            <polyline points="${topStr}" fill="none" stroke="#ffffff" stroke-width="0.9" stroke-linejoin="round" stroke-opacity="0.8"/>
           `;
         })
         .join('');
 
-      const totalPts = plotted.map((p, i) => ({ ...p, x: xFor(i), y: yFor(p.val) }));
+      // Total edge aligns 100% with the top of the final stacked band
+      const totalPts = plotted.map((p, i) => ({ ...p, x: xFor(i), y: yFor(cumulative[i]) }));
       const totalLineStr = totalPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
       const refLinesSVG =
         avgVal > 0
           ? `
-            <line x1="${padL}" y1="${yFor(avgVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(avgVal).toFixed(1)}" stroke="#475569" stroke-width="1.4" stroke-dasharray="4 3"/>
-            <line x1="${padL}" y1="${yFor(goalVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(goalVal).toFixed(1)}" stroke="#0b6e4f" stroke-width="1.6" stroke-dasharray="5 3"/>
+            <line x1="${padL}" y1="${yFor(avgVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(avgVal).toFixed(1)}" stroke="#334155" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.8"/>
+            <line x1="${padL}" y1="${yFor(goalVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(goalVal).toFixed(1)}" stroke="#0b6e4f" stroke-width="1.5" stroke-dasharray="5 3" opacity="0.9"/>
           `
           : '';
 
-      const dotsSVG = totalPts
-        .map((p, i) => {
-          const fill = p.excluded ? '#94a3b8' : p.val <= goalVal && avgVal > 0 ? '#0b6e4f' : '#0f172a';
+      // Subtle small top markers + ALL total labels strictly ABOVE the stacked area (zero overlap!)
+      const labelsSVG = totalPts
+        .map((p) => {
           const shortVal = (p.val / 10000).toFixed(1);
-          const prevY = i > 0 ? totalPts[i - 1].y : p.y;
-          const nextY = i < totalPts.length - 1 ? totalPts[i + 1].y : p.y;
-          const isValley = p.y > prevY + 8 && p.y > nextY + 8 && p.y < padT + plotH - 22;
-          const labelY = isValley ? p.y + 18 : Math.max(14, p.y - 10);
-
+          const labelY = Math.max(15, p.y - 10);
           return `
             <g class="jump-cycle-history-btn cursor-pointer" data-year="${targetYear}" data-month="${p.month}">
-              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.4" fill="${fill}" stroke="#ffffff" stroke-width="2"/>
-              <text x="${p.x.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a" stroke="#ffffff" stroke-width="3.5" paint-order="stroke">${shortVal}</text>
+              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="#0f172a" stroke="#ffffff" stroke-width="1.6"/>
+              <text x="${p.x.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a" stroke="#ffffff" stroke-width="4" paint-order="stroke">${shortVal}</text>
               <text x="${p.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">${p.month}月</text>
             </g>
           `;
@@ -228,9 +227,9 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
           <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto overflow-visible" role="img" aria-label="${targetYear}年の分野別積み上げ折れ線グラフ">
             ${gridLinesSVG}
             ${stackedBandsSVG}
-            <polyline points="${totalLineStr}" fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="${totalLineStr}" fill="none" stroke="#0f172a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
             ${refLinesSVG}
-            ${dotsSVG}
+            ${labelsSVG}
           </svg>
         </div>
         <div class="flex flex-wrap gap-x-3 gap-y-1.5 pt-2 pb-1 border-t border-slate-100">

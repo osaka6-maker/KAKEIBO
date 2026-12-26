@@ -105,14 +105,33 @@ input, select, textarea {
   animation: mascotBlink 4.6s ease-in-out infinite;
 }
 
-/* Rising bottom-edge half-circle Quick-Record button (large & thumb-friendly) */
+/* Rising bottom-edge half-circle Quick-Record button (large, crisp white halo, thumb-friendly) */
 .nav-dome-btn {
-  width: 98px;
-  height: 66px;
+  width: 92px;
+  height: 60px;
   border-radius: 9999px 9999px 0 0;
-  margin-top: -24px;
-  padding-top: 6px;
-  box-shadow: 0 -6px 18px rgba(11, 110, 79, 0.32);
+  margin-top: -20px;
+  padding-top: 4px;
+  border: 3px solid #ffffff;
+  border-bottom: 0;
+  box-shadow: 0 -4px 14px rgba(11, 110, 79, 0.26);
+}
+
+/* Crisp speech bubble tail pointing right toward Mocchi */
+.mocchi-bubble {
+  position: relative;
+}
+.mocchi-bubble::after {
+  content: '';
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0;
+  height: 0;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 7px solid rgba(255, 255, 255, 0.94);
 }
 
 @keyframes pulseRing {

@@ -223,8 +223,8 @@ const updateSyncIcon = () => {
   const el = document.getElementById('header-sync-status');
   if (!el) return;
   el.innerHTML = isSyncing
-    ? '<i data-lucide="refresh-cw" class="w-4 h-4 text-slate-500 animate-spin"></i>'
-    : '<i data-lucide="cloud-check" class="w-4 h-4 text-emerald-700"></i>';
+    ? '<i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-400 animate-spin"></i>'
+    : '<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block" title="同期済"></span>';
   refreshIcons();
 };
 
@@ -348,23 +348,28 @@ const renderHeaderHTML = (summary) => {
 
   return `
     <div class="flex items-center gap-2">
-      <h1 class="font-bold text-base text-slate-900 tracking-tight">KAKEIBO</h1>
-      <button type="button" class="nav-btn text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors ${
+      <div class="flex items-center gap-1.5">
+        <h1 class="font-bold text-base text-slate-900 tracking-tight">KAKEIBO</h1>
+        <div id="header-sync-status" class="flex items-center justify-center"></div>
+      </div>
+      <button type="button" class="nav-btn inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-xl border transition-colors ${
         activeTab === 'todo'
           ? 'bg-slate-900 text-white border-slate-900'
           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
       }" data-tab="todo">
-        リスト
+        <i data-lucide="list-todo" class="w-3.5 h-3.5"></i>
+        <span>リスト</span>
       </button>
     </div>
-    <div class="flex items-center gap-2">
-      <div id="header-sync-status" class="flex items-center justify-center"></div>
+    <div class="flex items-center gap-1.5">
       <div class="relative">
-        <select id="cycle-select" class="text-sm font-bold bg-slate-100 pl-3 pr-7 py-1.5 rounded-xl text-slate-800 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0b6e4f]">${optionsHTML}</select>
+        <select id="cycle-select" class="text-sm font-bold bg-slate-100 hover:bg-slate-200/70 pl-3 pr-7 py-1.5 rounded-xl text-slate-800 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0b6e4f] transition-colors">${optionsHTML}</select>
         <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
       </div>
-      <button type="button" class="nav-btn p-1.5 rounded-lg ${activeTab === 'settings' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:bg-slate-100'}" data-tab="settings" aria-label="設定">
-        <i data-lucide="settings" class="w-5 h-5"></i>
+      <button type="button" class="nav-btn w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+        activeTab === 'settings' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+      }" data-tab="settings" aria-label="設定">
+        <i data-lucide="settings" class="w-4 h-4"></i>
       </button>
     </div>`;
 };
@@ -1304,30 +1309,22 @@ document.body.addEventListener('click', async (e) => {
     runMocchiConsultation();
     return;
   }
+  if (e.target.closest('#ai-tts-toggle-btn')) {
+    aiState.ttsEnabled = !aiState.ttsEnabled;
+    updateView();
+    return;
+  }
   if (e.target.closest('#ai-voice-btn')) {
     if (aiState.isLoading) return;
     if (aiState.isRecording) {
       aiState.isRecording = false;
-      try {
-        aiState.recognition?.stop();
-      } catch {
-        // Ignore stop errors if recognition already ended
-      }
+      aiState.recognition?.stop();
       updateView();
-      if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
-      aiState.voiceStopFallbackTimer = setTimeout(() => {
-        if (!aiState.voiceSessionHandled && aiState.question.trim()) {
-          aiState.voiceSessionHandled = true;
-          runMocchiConsultation();
-        }
-      }, 550);
       return;
     }
-    if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
     aiState.errorMsg = '';
     aiState.question = '';
     aiState.result = null;
-    aiState.voiceSessionHandled = false;
     aiState.isRecording = true;
     updateView();
     aiState.recognition = startVoiceRecognition({
@@ -1336,26 +1333,16 @@ document.body.addEventListener('click', async (e) => {
         const el = document.getElementById('ai-transcript-text');
         if (el) el.textContent = text || 'そのまま話しかけてください…';
       },
-      onResult: (finalText) => {
-        aiState.question = finalText;
-      },
       onError: (msg) => {
-        if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
         aiState.errorMsg = msg;
         aiState.isRecording = false;
-        aiState.voiceSessionHandled = true;
+        aiState.recognition = null;
         updateView();
       },
-      onEnd: (bestText, hadError) => {
-        if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
+      onFinished: (fullText, hadError) => {
         aiState.isRecording = false;
         aiState.recognition = null;
-        if (bestText) aiState.question = bestText;
-        if (aiState.voiceSessionHandled) {
-          updateView();
-          return;
-        }
-        aiState.voiceSessionHandled = true;
+        if (fullText) aiState.question = fullText;
         if (!hadError && aiState.question.trim()) {
           runMocchiConsultation();
         } else {

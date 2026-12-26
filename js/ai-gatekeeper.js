@@ -38,48 +38,144 @@ export const compressImageFile = (file, maxDimension = 800, quality = 0.72) => {
   });
 };
 
-export const startVoiceRecognition = ({ onInterim, onResult, onEnd, onError }) => {
+/**
+ * Continuous voice recognition that never cuts off mid-sentence on Android/Desktop Chrome.
+ * Automatically restarts browser speech segments until the user explicitly calls controller.stop().
+ */
+export const startVoiceRecognition = ({ onInterim, onFinished, onError }) => {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
     onError?.('このブラウザは音声入力に未対応です（PixelのChromeをご利用ください）');
     return null;
   }
 
-  const recognition = new SpeechRecognition();
-  recognition.lang = 'ja-JP';
-  recognition.interimResults = true;
-  recognition.continuous = false;
-  recognition.maxAlternatives = 1;
+  let committedText = '';
+  let segmentFinal = '';
+  let segmentInterim = '';
+  let manualStop = false;
+  let fatalError = false;
+  let activeRec = null;
+  let restartTimer = null;
+  let finishSent = false;
 
-  let finalTranscript = '';
-  let latestTranscript = '';
-  let hadError = false;
-  recognition.onresult = (event) => {
-    let interim = '';
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const text = event.results[i][0].transcript;
-      if (event.results[i].isFinal) finalTranscript += text;
-      else interim += text;
-    }
-    latestTranscript = (finalTranscript + interim).trim();
-    onInterim?.(latestTranscript);
+  const getFullText = () => {
+    const seg = (segmentFinal + segmentInterim).trim();
+    if (committedText && seg) return `${committedText} ${seg}`;
+    return (committedText || seg).trim();
   };
-  recognition.onerror = (event) => {
-    hadError = true;
-    if (event.error === 'no-speech') {
-      onError?.('声が聞き取れませんでした。もう一度話しかけてね。');
+
+  const emitFinish = () => {
+    if (finishSent) return;
+    finishSent = true;
+    if (restartTimer) clearTimeout(restartTimer);
+    onFinished?.(getFullText(), fatalError);
+  };
+
+  const launchSegment = () => {
+    if (manualStop || fatalError) {
+      emitFinish();
       return;
     }
-    onError?.(event.error === 'not-allowed' ? 'マイクの使用を許可してください' : `音声認識エラー: ${event.error}`);
-  };
-  recognition.onend = () => {
-    const bestText = (finalTranscript || latestTranscript).trim();
-    if (bestText) onResult?.(bestText);
-    onEnd?.(bestText, hadError);
+
+    const rec = new SpeechRecognition();
+    rec.lang = 'ja-JP';
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 1;
+    activeRec = rec;
+    segmentFinal = '';
+    segmentInterim = '';
+
+    rec.onresult = (event) => {
+      let finals = '';
+      let interims = '';
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const t = (res[0]?.transcript || '').trim();
+        if (!t) continue;
+        if (res.isFinal) {
+          finals = finals ? `${finals} ${t}` : t;
+        } else {
+          interims = interims ? `${interims} ${t}` : t;
+        }
+      }
+      segmentFinal = finals;
+      segmentInterim = interims;
+      onInterim?.(getFullText());
+    };
+
+    rec.onerror = (event) => {
+      // Transient silence/abort before manual stop -> allow seamless restart
+      if (!manualStop && (event.error === 'no-speech' || event.error === 'aborted')) {
+        return;
+      }
+      fatalError = true;
+      manualStop = true;
+      onError?.(
+        event.error === 'not-allowed'
+          ? 'マイクの使用を許可してください'
+          : `音声認識エラー: ${event.error}`
+      );
+    };
+
+    rec.onend = () => {
+      const seg = (segmentFinal || segmentInterim).trim();
+      if (seg) {
+        committedText = committedText ? `${committedText} ${seg}` : seg;
+      }
+      segmentFinal = '';
+      segmentInterim = '';
+
+      if (manualStop || fatalError) {
+        emitFinish();
+        return;
+      }
+
+      // User has NOT tapped stop yet -> seamlessly keep listening!
+      restartTimer = setTimeout(() => {
+        if (!manualStop && !fatalError) {
+          try {
+            launchSegment();
+          } catch {
+            emitFinish();
+          }
+        }
+      }, 90);
+    };
+
+    try {
+      rec.start();
+    } catch {
+      fatalError = true;
+      onError?.('音声認識を開始できませんでした。もう一度お試しください。');
+    }
   };
 
-  recognition.start();
-  return recognition;
+  launchSegment();
+
+  return {
+    stop() {
+      manualStop = true;
+      if (restartTimer) clearTimeout(restartTimer);
+      try {
+        activeRec?.stop();
+      } catch {
+        // Ignore if already ended
+      }
+      // Guarantee finish callback even if browser does not fire onend promptly
+      setTimeout(() => emitFinish(), 450);
+    },
+    abort() {
+      manualStop = true;
+      fatalError = true;
+      if (restartTimer) clearTimeout(restartTimer);
+      try {
+        activeRec?.abort();
+      } catch {
+        // Ignore
+      }
+    }
+  };
 };
 
 export const speakJapanese = (text) => {

@@ -3,6 +3,7 @@ import {
   escapeHTML,
   formatCurrency,
   formatDate,
+  formatDateJapanese,
   getCategoryStyle,
   parseLocalDate
 } from './cycle.js';
@@ -44,6 +45,7 @@ export const renderHomeHTML = ({
     useReserves,
     reserves,
     calendar,
+    smallTreats,
     defense,
     savedResistedTotal,
     cycleExpenses
@@ -74,9 +76,47 @@ export const renderHomeHTML = ({
         ? '月平均-1万円目標'
         : '設定予算ベース';
 
+  // Compute 7-day pace & streak
+  const calData = computeCycleCalendarData({
+    cycle,
+    cycleExpenses,
+    calendarEvents,
+    todayInput: new Date()
+  });
+  const elapsedDays = calData.days.filter((d) => !d.isFuture);
+  const last7Days = elapsedDays.slice(-7);
+  const wdays = ['日', '月', '火', '水', '木', '金', '土'];
+
+  // Dynamic Mocchi mood & live situational speech bubble (zero tutorial clutter!)
   let mascotMood = status === 'danger' ? 'strict' : status === 'warn' ? 'thinking' : 'normal';
-  if (isLoading || isRecording) mascotMood = 'thinking';
-  else if (result) mascotMood = result.verdict === 'OK' ? 'happy' : 'strict';
+  let mocchiLine = '';
+  if (isLoading) {
+    mascotMood = 'thinking';
+    mocchiLine = '予算と予定を見て考えてるよ…';
+  } else if (isRecording) {
+    mascotMood = 'thinking';
+    mocchiLine = 'ちゃんと聞いてるよ！話し終わったら止めてね';
+  } else if (result) {
+    mascotMood = result.verdict === 'OK' ? 'happy' : 'strict';
+    mocchiLine = result.headline;
+  } else if (trueRemaining < 0) {
+    mocchiLine = '予算オーバー中…今日はお財布しまおう';
+  } else if (calData.currentStreak >= 3) {
+    mascotMood = 'happy';
+    mocchiLine = `${calData.currentStreak}日連続ゼロ円！その調子だよ`;
+  } else if (status === 'danger') {
+    const nextEv = calendar.inCycleEvents?.[0];
+    mocchiLine = nextEv
+      ? `${nextEv.date.slice(5).replace('-', '/')}に${nextEv.title}があるよ。コンビニ我慢！`
+      : `1日${formatCurrency(Math.max(0, dailyAllowance))}ペース。コンビニ気をつけて`;
+  } else if (smallTreats.last7DaysCount >= 2) {
+    mocchiLine = `今週おやつ系が${smallTreats.last7DaysCount}回。ちょっと一息いれよ`;
+  } else if (calendar.inCycleEvents?.length > 0) {
+    const nextEv = calendar.inCycleEvents[0];
+    mocchiLine = `${nextEv.date.slice(5).replace('-', '/')}の${nextEv.title}に向けて温存しよ`;
+  } else {
+    mocchiLine = 'いいペースだよ。このまま1万円うかせよ';
+  }
 
   const shieldBadgeStyle = {
     safe: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -89,22 +129,25 @@ export const renderHomeHTML = ({
     ? calendar.activeEvents
         .slice(0, 6)
         .map((ev) => {
-          const inCycle = ev.parsedDate <= cycle.endDate;
           return `
-            <div class="py-2.5 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2">
+            <div class="py-2.5 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2.5">
               <div class="min-w-0 flex-1">
-                <div class="text-xs text-slate-500">${ev.date.slice(5)} ${inCycle ? '今サイクル' : '次サイクル'}</div>
-                <div class="text-sm font-bold text-slate-900 truncate">${escapeHTML(ev.title)}</div>
+                <div class="text-xs font-medium text-slate-500">${escapeHTML(formatDateJapanese(ev.date))}</div>
+                <div class="text-sm font-bold text-slate-900 truncate mt-0.5">${escapeHTML(ev.title)}</div>
               </div>
               <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" class="edit-cal-amount-btn num text-sm font-bold px-2.5 py-1 rounded-lg border flex items-center gap-1 ${
-                  ev.included ? 'text-slate-900 bg-slate-50 border-slate-300' : 'text-slate-400 line-through bg-white border-slate-200'
+                <button type="button" class="edit-cal-amount-btn h-9 num text-sm font-bold px-3 rounded-xl border flex items-center gap-1.5 transition-colors ${
+                  ev.included
+                    ? 'text-slate-900 bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    : 'text-slate-400 line-through bg-white border-slate-200'
                 }" data-id="${escapeHTML(ev.id)}">
                   <span>${formatCurrency(ev.estimatedAmount)}</span>
-                  <i data-lucide="pencil" class="w-3 h-3 pointer-events-none text-slate-400"></i>
+                  <i data-lucide="pencil" class="w-3.5 h-3.5 pointer-events-none text-slate-400"></i>
                 </button>
-                <button type="button" class="toggle-cal-include-btn p-1.5 rounded-lg border ${
-                  ev.included ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-slate-400 bg-slate-50 border-slate-200'
+                <button type="button" class="toggle-cal-include-btn w-9 h-9 rounded-xl border flex items-center justify-center transition-colors ${
+                  ev.included
+                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                    : 'text-slate-400 bg-slate-50 border-slate-200 hover:bg-slate-100'
                 }" data-id="${escapeHTML(ev.id)}" aria-label="控除対象切替">
                   <i data-lucide="${ev.included ? 'eye' : 'eye-off'}" class="w-4 h-4 pointer-events-none"></i>
                 </button>
@@ -132,7 +175,7 @@ export const renderHomeHTML = ({
             <span class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${st.badge}">${st.label}</span>
             <span class="num text-xs font-bold text-slate-500 shrink-0">${formatCurrency(priceForAction)}</span>
           </div>
-          <button type="button" id="ai-close-result-btn" class="p-1 text-slate-400 hover:text-slate-700" aria-label="閉じる">
+          <button type="button" id="ai-close-result-btn" class="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-800" aria-label="閉じる">
             <i data-lucide="x" class="w-4 h-4"></i>
           </button>
         </div>
@@ -162,24 +205,14 @@ export const renderHomeHTML = ({
     `;
   }
 
-  // Last 7 elapsed days mini NMD streak strip (fills bottom whitespace usefully!)
-  const calData = computeCycleCalendarData({
-    cycle,
-    cycleExpenses,
-    calendarEvents,
-    todayInput: new Date()
-  });
-  const elapsedDays = calData.days.filter((d) => !d.isFuture);
-  const last7Days = elapsedDays.slice(-7);
-  const wdays = ['日', '月', '火', '水', '木', '金', '土'];
-
   const miniWeekHTML = last7Days
     .map(
       (d) => `
-      <div class="flex flex-col items-center justify-between py-1.5 px-0.5 rounded-xl border ${
-        d.isNoSpend ? 'bg-emerald-50/75 border-emerald-200' : 'bg-slate-50 border-slate-100'
-      }">
-        <span class="text-xs text-slate-500 leading-none">${d.day}<span class="text-slate-400">(${wdays[d.dow]})</span></span>
+      <button type="button" class="nav-btn flex flex-col items-center justify-between py-2 px-0.5 rounded-xl border transition-colors ${
+        d.isNoSpend ? 'bg-emerald-50/80 border-emerald-200/90' : 'bg-slate-50/90 border-slate-200/70'
+      }" data-tab="calendar">
+        <span class="text-xs leading-none ${d.dow === 0 ? 'text-red-500' : d.dow === 6 ? 'text-blue-600' : 'text-slate-400'}">${wdays[d.dow]}</span>
+        <span class="num text-xs font-bold text-slate-700 mt-0.5 leading-none">${d.day}</span>
         <div class="mt-1.5 h-5 flex items-center justify-center">
           ${
             d.isNoSpend
@@ -187,11 +220,10 @@ export const renderHomeHTML = ({
               : `<span class="num text-xs font-bold text-slate-800 tracking-tighter">${formatMiniYen(d.variableTotal)}</span>`
           }
         </div>
-      </div>`
+      </button>`
     )
     .join('');
 
-  // Recent 5 transactions right on Home (eliminates bottom empty void!)
   const cleanTitle = (str) =>
     String(str || '').replace(/\s*\(VISA自動\)\s*/g, '').replace(/／ＮＦＣ$/g, '').trim();
 
@@ -209,13 +241,13 @@ export const renderHomeHTML = ({
           const label = cleanTitle(exp.memo || exp.merchant) || catName;
           const catBadgeHTML = style.isUnassigned
             ? `<span class="text-xs text-slate-400">${escapeHTML(catName)}</span>`
-            : `<span class="inline-block text-xs font-bold px-1.5 py-0.5 rounded border ${style.pill}">${escapeHTML(catName)}</span>`;
+            : `<span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md border ${style.pill}">${escapeHTML(catName)}</span>`;
           return `
             <button type="button" class="edit-exp-btn w-full text-left px-3.5 py-2.5 hover:bg-slate-50 active:bg-slate-100 flex items-center justify-between gap-2.5" style="border-left: 4px solid ${style.bar}" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
               <div class="min-w-0 flex-1">
                 <div class="text-sm font-bold text-slate-900 truncate">${escapeHTML(label)}</div>
                 <div class="mt-0.5 flex items-center gap-1.5">
-                  <span class="num text-xs text-slate-400">${escapeHTML((exp.date || '').slice(5))}</span>
+                  <span class="num text-xs text-slate-400">${escapeHTML((exp.date || '').slice(5).replace('-', '/'))}</span>
                   ${catBadgeHTML}
                 </div>
               </div>
@@ -230,42 +262,49 @@ export const renderHomeHTML = ({
   return `
     ${
       pendingReviewCount > 0
-        ? `<button type="button" id="open-visa-review-btn" class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+        ? `<button type="button" id="open-visa-review-btn" class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-left shadow-sm">
             <span class="text-sm font-bold text-amber-950 truncate">VISA自動取得の確認待ち ${pendingReviewCount}件</span>
             <span class="text-xs font-bold text-amber-800 shrink-0 flex items-center">確認 <i data-lucide="chevron-right" class="w-4 h-4"></i></span>
           </button>`
         : ''
     }
 
-    <!-- Card 1: Safe-to-Spend Hero with Animated Squishy "もっち" -->
+    <!-- Card 1: Safe-to-Spend Hero with Animated "もっち" & Live Speech Bubble -->
     <section class="rounded-3xl p-4 text-white shadow-md ${heroClass}" aria-label="あと使える金額">
       <div class="flex items-center justify-between gap-2">
         <span class="text-xs font-medium text-white/80">
-          ${formatDate(cycle.startDate).slice(5)}〜${formatDate(cycle.endDate).slice(5)}（残り${daysInfo.daysLeft}日）
+          ${formatDate(cycle.startDate).slice(5).replace('-', '/')}〜${formatDate(cycle.endDate).slice(5).replace('-', '/')}（残り${daysInfo.daysLeft}日）
         </span>
-        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full border border-white/25 transition-colors flex items-center gap-1">
+        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full border border-white/20 transition-colors flex items-center gap-1">
           <span>${modeLabel}</span>
           <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
         </button>
       </div>
 
-      <div class="mt-2.5 flex items-center justify-between gap-2">
-        <div class="min-w-0 flex-1">
-          <div class="text-xs font-medium text-white/80">実質あと使える金額</div>
-          <div class="num text-3xl font-bold tracking-tight mt-0.5 ${trueRemaining < 0 ? 'text-red-200' : 'text-white'}">
+      <div class="mt-2.5">
+        <div class="text-xs font-medium text-white/80">実質あと使える金額</div>
+        <div class="flex items-baseline justify-between gap-2 mt-0.5">
+          <div class="num text-3xl font-bold tracking-tight ${trueRemaining < 0 ? 'text-red-200' : 'text-white'}">
             ${formatCurrency(trueRemaining)}
           </div>
-          <div class="mt-2 inline-flex items-baseline gap-1.5 bg-black/20 px-3 py-1.5 rounded-xl border border-white/10">
+          <div class="inline-flex items-baseline gap-1 bg-black/20 px-2.5 py-1 rounded-xl border border-white/10 shrink-0">
             <span class="text-xs text-white/80">1日目安</span>
-            <span class="num text-xl font-bold text-white">${formatCurrency(dailyAllowance)}</span>
+            <span class="num text-base font-bold text-white">${formatCurrency(dailyAllowance)}</span>
           </div>
-        </div>
-        <div class="shrink-0 flex items-center justify-center">
-          ${renderMascotSVG(mascotMood, 'w-20 h-22')}
         </div>
       </div>
 
-      <div class="mt-3 bg-black/25 rounded-full h-1.5 overflow-hidden">
+      <!-- Mocchi + Crisp White Speech Bubble -->
+      <div class="mt-3 flex items-center gap-2.5">
+        <div class="mocchi-bubble flex-1 min-w-0 bg-white/95 text-slate-900 rounded-2xl px-3.5 py-2.5 shadow-sm">
+          <p class="text-xs font-bold leading-snug text-slate-800">${escapeHTML(mocchiLine)}</p>
+        </div>
+        <div class="shrink-0">
+          ${renderMascotSVG(mascotMood, 'w-16 h-18')}
+        </div>
+      </div>
+
+      <div class="mt-2.5 bg-black/25 rounded-full h-1.5 overflow-hidden">
         <div class="h-full bg-white rounded-full transition-all duration-500" style="width: ${pct}%;"></div>
       </div>
 
@@ -285,16 +324,20 @@ export const renderHomeHTML = ({
       </div>
     </section>
 
-    <!-- Card 2: Direct Mocchi Consultation Buttons -->
-    <section class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-3" aria-label="もっちに相談">
-      <div class="flex items-center justify-between">
+    <!-- Card 2: Direct Mocchi Consultation Strip (Refined Icon Badges & Pill Toggle) -->
+    <section class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm space-y-3" aria-label="もっちに相談">
+      <div class="flex items-center justify-between gap-2">
         <span class="text-xs font-bold text-slate-600">もっちに相談</span>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2">
           ${savedResistedTotal > 0 ? `<span class="text-xs text-emerald-700 font-bold num">見送り +${formatCurrency(savedResistedTotal)}</span>` : ''}
-          <label class="flex items-center gap-1.5 text-xs text-slate-500 cursor-pointer">
-            <input type="checkbox" id="ai-tts-toggle" class="w-3.5 h-3.5 rounded text-[#0b6e4f]" ${ttsEnabled ? 'checked' : ''}>
-            <span>音声返事</span>
-          </label>
+          <button type="button" id="ai-tts-toggle-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border transition-colors ${
+            ttsEnabled
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-slate-50 text-slate-500 border-slate-200'
+          }">
+            <i data-lucide="${ttsEnabled ? 'volume-2' : 'volume-x'}" class="w-3.5 h-3.5"></i>
+            <span>${ttsEnabled ? '音声ON' : '音声OFF'}</span>
+          </button>
         </div>
       </div>
 
@@ -307,17 +350,23 @@ export const renderHomeHTML = ({
       }
 
       <div class="grid grid-cols-2 gap-2.5">
-        <label class="cursor-pointer bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-2xl py-3 px-3 flex items-center justify-center gap-2 ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
-          <i data-lucide="camera" class="w-5 h-5 text-slate-700 shrink-0"></i>
+        <label class="cursor-pointer bg-slate-50 hover:bg-slate-100 active:scale-[0.98] border border-slate-200 rounded-2xl p-2.5 flex items-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
+          <span class="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-700 shrink-0 shadow-xs">
+            <i data-lucide="camera" class="w-4 h-4"></i>
+          </span>
           <span class="text-sm font-bold text-slate-900">${imagePreviewUrl ? '撮り直す' : '写真で見せる'}</span>
           <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden" ${isLoading ? 'disabled' : ''}>
         </label>
         <button type="button" id="ai-voice-btn" ${isLoading ? 'disabled' : ''} class="${
           isRecording
             ? 'bg-red-600 text-white mic-recording border-red-600'
-            : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-emerald-200'
-        } disabled:opacity-50 border rounded-2xl py-3 px-3 flex items-center justify-center gap-2">
-          <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-5 h-5 shrink-0"></i>
+            : 'bg-emerald-50/90 hover:bg-emerald-100 text-emerald-950 border-emerald-200'
+        } active:scale-[0.98] disabled:opacity-50 border rounded-2xl p-2.5 flex items-center gap-2.5 transition-all">
+          <span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+            isRecording ? 'bg-white/20 text-white' : 'bg-[#0b6e4f] text-white'
+          }">
+            <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-4 h-4"></i>
+          </span>
           <span class="text-sm font-bold">${isRecording ? '停止して相談' : '声で話す'}</span>
         </button>
       </div>
@@ -347,9 +396,11 @@ export const renderHomeHTML = ({
 
       ${
         isRecording || question
-          ? `<div class="rounded-xl bg-slate-50 border ${isRecording ? 'border-red-300' : 'border-slate-200'} p-2.5">
-              <div class="flex items-center justify-between gap-2 mb-0.5">
-                <span class="text-xs font-bold ${isRecording ? 'text-red-600' : 'text-slate-500'}">${isRecording ? '聞き取り中…' : '話した内容'}</span>
+          ? `<div class="rounded-xl bg-slate-50 border ${isRecording ? 'border-red-300' : 'border-slate-200'} p-3">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-xs font-bold flex items-center gap-1.5 ${isRecording ? 'text-red-600' : 'text-slate-500'}">
+                  ${isRecording ? '<span class="w-2 h-2 rounded-full bg-red-600 animate-pulse inline-block"></span>聞き取り中（終わったら停止）' : '話した内容'}
+                </span>
                 ${!isRecording && !isLoading ? `<button type="button" id="ai-clear-text-btn" class="text-xs text-slate-400 hover:text-slate-600">クリア</button>` : ''}
               </div>
               <p id="ai-transcript-text" class="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">${escapeHTML(question || 'そのまま話しかけてください…')}</p>
@@ -385,8 +436,8 @@ export const renderHomeHTML = ({
     <!-- Card 3: 7-Day No-Spend Streak Strip -->
     ${
       last7Days.length > 0
-        ? `<section class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2.5" aria-label="直近7日の支出ペース">
-            <div class="flex items-center justify-between">
+        ? `<section class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm space-y-2.5" aria-label="直近7日の支出ペース">
+            <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2">
                 <span class="text-sm font-bold text-slate-900">直近7日のペース</span>
                 <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 num">
@@ -403,7 +454,7 @@ export const renderHomeHTML = ({
     }
 
     <!-- Card 4: Defense & Calendar Upcoming -->
-    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100 overflow-hidden" aria-label="防衛と予定">
+    <section class="bg-white rounded-2xl border border-slate-200/90 shadow-sm divide-y divide-slate-100 overflow-hidden" aria-label="防衛と予定">
       <div class="p-3.5 flex items-center justify-between gap-2">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
@@ -414,7 +465,7 @@ export const renderHomeHTML = ({
             ${formatCurrency(defense.cardSpentTotal)} <span class="text-xs font-normal text-slate-500">/ 残業0上限 ${formatCurrency(defense.zeroOvertimeHardCeiling)}</span>
           </div>
         </div>
-        <button type="button" id="open-salary-modal-btn" class="shrink-0 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3 py-2 rounded-lg">
+        <button type="button" id="open-salary-modal-btn" class="shrink-0 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-3.5 py-2 rounded-xl">
           給料記録
         </button>
       </div>
@@ -432,16 +483,19 @@ export const renderHomeHTML = ({
         </summary>
         <div class="mt-2 pt-2 border-t border-slate-100">
           ${calendarListHTML}
-          <div class="mt-2 flex items-center justify-between text-xs text-slate-500">
-            <span>金額タップで見込額を変更できます</span>
-            <button type="button" id="quick-sync-gas-btn" class="font-bold text-slate-700 underline">今すぐ同期</button>
+          <div class="mt-2.5 flex items-center justify-between text-xs text-slate-400">
+            <span>金額タップで見込額を変更</span>
+            <button type="button" id="quick-sync-gas-btn" class="font-bold text-slate-600 hover:text-slate-900 flex items-center gap-1">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>同期</span>
+            </button>
           </div>
         </div>
       </details>
     </section>
 
     <!-- Card 5: Recent Transactions Preview (Color-Coded!) -->
-    <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden" aria-label="最近の明細">
+    <section class="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden" aria-label="最近の明細">
       <div class="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between">
         <span class="text-sm font-bold text-slate-900">最近の明細</span>
         <button type="button" class="nav-btn text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center" data-tab="history">
