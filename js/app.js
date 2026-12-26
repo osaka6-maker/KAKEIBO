@@ -668,9 +668,12 @@ const renderQuickAddSheetHTML = () => {
 
   return `
     <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] flex items-end justify-center z-50">
-      <article class="bg-white w-full max-w-md rounded-t-3xl shadow-2xl h-[84dvh] max-h-[680px] flex flex-col overflow-hidden">
+      <article id="quick-add-sheet" class="bg-white w-full max-w-md rounded-t-3xl shadow-2xl h-[84dvh] max-h-[680px] flex flex-col overflow-hidden touch-pan-y">
         <header class="px-5 pt-5 pb-3 flex items-center justify-between shrink-0">
-          <h3 class="text-lg font-bold text-[#111827]">収支を記録</h3>
+          <div class="flex items-center gap-2">
+            <h3 class="text-lg font-bold text-[#111827]">収支を記録</h3>
+            <span class="text-xs text-[#9CA3AF]">左右スワイプで切替</span>
+          </div>
           <button type="button" id="close-quick-add-btn" class="p-2 text-[#9CA3AF] hover:text-[#111827]" aria-label="閉じる">
             <i data-lucide="x" class="w-5 h-5"></i>
           </button>
@@ -694,7 +697,7 @@ const renderQuickAddSheetHTML = () => {
 
             <div class="relative">
               <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF] text-2xl font-bold num">¥</span>
-              <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-[#F7F8FA] rounded-2xl text-3xl font-bold text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required />
+              <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-[#F7F8FA] rounded-2xl text-3xl font-bold text-[#111827] focus:outline-none focus:ring-2 ${quickAddState.type === 'income' ? 'focus:ring-[#2563EB]' : 'focus:ring-[#0A6C3B]'}" required />
             </div>
           </div>
 
@@ -1597,17 +1600,35 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Todoist Pull (ONLY #買い物リスト labeled tasks)
+  // Todoist Two-Way Sync (Push un-synced #買い物リスト items + Pull #買い物リスト from Todoist)
   if (e.target.closest('#pull-todoist-btn')) {
     if (isTodoistSyncing) return;
     isTodoistSyncing = true;
     updateView();
     try {
+      // 1. Push any local un-synced #買い物リスト items to Todoist first
+      let pushed = 0;
+      let updated = false;
+      for (const item of appData.todoList) {
+        if (isShoppingListTodo(item) && !item.todoistId) {
+          const addRes = await todoistAddTask(appData, {
+            content: item.text,
+            dueString: item.dueString || '',
+            labels: [SHOPPING_TAG]
+          });
+          if (addRes.todoistId) {
+            item.todoistId = String(addRes.todoistId);
+            pushed++;
+            updated = true;
+          }
+        }
+      }
+
+      // 2. Pull #買い物リスト tasks from Todoist
       const res = await todoistPullTasks(appData);
       const tasks = res.tasks || [];
       const remoteIds = new Set(tasks.map((t) => String(t.id)));
       let added = 0;
-      let updated = false;
 
       // Remove synced Todoist items that are no longer tagged #買い物リスト or were completed in Todoist
       const beforeLen = appData.todoList.length;
@@ -1642,9 +1663,11 @@ document.body.addEventListener('click', async (e) => {
         await saveData();
         refreshMocchiComment();
       }
-      showAlert(`Todoist（#${SHOPPING_TAG}）と同期しました。\n新規追加：${added}件 / 表示中：${appData.todoList.filter((x) => isShoppingListTodo(x)).length}件`);
+      showAlert(
+        `Todoist（#${SHOPPING_TAG}）と同期しました。\nTodoistへ送信：${pushed}件 / Todoistから取得：${added}件`
+      );
     } catch (err) {
-      showAlert(err.message || 'Todoistからの取得に失敗しました');
+      showAlert(err.message || 'Todoistとの同期に失敗しました');
     } finally {
       isTodoistSyncing = false;
       updateView();
@@ -2412,6 +2435,7 @@ document.body.addEventListener('submit', async (e) => {
         }
       } catch (err) {
         console.warn('Todoist sync error:', err.message);
+        showAlert(`リストには追加しましたが、Todoistへの送信に失敗しました。\n${err.message || ''}`);
       }
     }
   }
@@ -2663,6 +2687,50 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
+
+// Horizontal swipe inside Quick-Add sheet to switch between 支出 <-> 収入
+let qaSwipeStart = null;
+document.body.addEventListener(
+  'touchstart',
+  (e) => {
+    if (!quickAddState.isOpen || !e.target.closest('#quick-add-sheet')) {
+      qaSwipeStart = null;
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    qaSwipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  },
+  { passive: true }
+);
+
+document.body.addEventListener(
+  'touchend',
+  (e) => {
+    if (!qaSwipeStart || !quickAddState.isOpen) return;
+    const t = e.changedTouches?.[0];
+    const start = qaSwipeStart;
+    qaSwipeStart = null;
+    if (!t) return;
+
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+    const nextType = dx < 0 ? 'income' : 'expense';
+    if (nextType === quickAddState.type) return;
+
+    const amt = document.getElementById('qa-amount')?.value || '';
+    const memo = document.getElementById('qa-memo')?.value || '';
+    const dateVal = document.getElementById('qa-date')?.value || quickAddState.date;
+    quickAddState.type = nextType;
+    quickAddState.categoryId = null;
+    quickAddState.date = dateVal;
+    renderModals();
+    if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
+    if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+  },
+  { passive: true }
+);
 
 // Refresh Mocchi's comment whenever the user reopens/returns to the app
 document.addEventListener('visibilitychange', () => {

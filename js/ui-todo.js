@@ -20,7 +20,7 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
             <span class="text-[15px] text-[#111827] font-semibold block truncate">${escapeHTML(todo.text)}</span>
             <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1">
               <span class="text-xs font-medium text-[#0A6C3B]">#${SHOPPING_TAG}</span>
-              ${todo.todoistId ? `<span class="text-xs text-[#6B7280]">Todoist連携済</span>` : `<span class="text-xs text-[#9CA3AF]">ローカル</span>`}
+              ${todo.todoistId ? `<span class="text-xs text-[#6B7280]">Todoist連携済</span>` : `<span class="text-xs text-amber-600 font-medium">Todoist未連携</span>`}
               ${todo.dueString ? `<span class="text-xs text-[#6B7280]">期限: ${escapeHTML(todo.dueString)}</span>` : ''}
             </div>
           </div>
@@ -39,7 +39,7 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
       </div>
       <button type="button" id="pull-todoist-btn" ${isTodoistSyncing ? 'disabled' : ''} class="shrink-0 card-surface hover:bg-[#F7F8FA] text-[#111827] text-xs font-semibold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 disabled:opacity-50">
         <i data-lucide="refresh-cw" class="w-4 h-4 ${isTodoistSyncing ? 'animate-spin' : ''}"></i>
-        <span>Todoist取得</span>
+        <span>Todoist同期</span>
       </button>
     </div>
 
