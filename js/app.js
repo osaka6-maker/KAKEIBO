@@ -11,6 +11,7 @@ import {
   formatCurrency,
   formatDate,
   generateUUID,
+  getCategoryStyle,
   getCycle,
   getCycleFromYearMonth,
   getPendingAutoReviews
@@ -99,7 +100,7 @@ const quickAddState = {
   isOpen: false,
   type: 'expense',
   categoryId: null,
-  paymentMethod: 'cash',
+  paymentMethod: 'card',
   isSmallTreat: false,
   date: formatDate(new Date())
 };
@@ -573,71 +574,119 @@ const renderQuickAddSheetHTML = () => {
   const cats = appData.categories.filter(
     (c) => c.type === (quickAddState.type === 'expense' ? 'variable' : 'income')
   );
+  const selectedCatObj = cats.find((c) => String(c.id) === String(quickAddState.categoryId));
+
   const catGridHTML = cats
     .map((c) => {
       const selected = String(quickAddState.categoryId) === String(c.id);
+      const style = getCategoryStyle(c.id, c.name, c.type);
+      const activeBg = style.isUnassigned ? '#0A6C3B' : style.bar;
+      if (selected) {
+        return `
+          <button type="button" class="qa-cat-btn min-h-[46px] px-2.5 py-2 rounded-xl text-xs font-bold text-white shadow-md ring-2 ring-offset-1 ring-[#111827]/20 flex items-center justify-center gap-1 transition-all truncate" style="background:${activeBg}" data-id="${c.id}">
+            <i data-lucide="check" class="w-3.5 h-3.5 shrink-0 stroke-[2.6]"></i>
+            <span class="truncate">${escapeHTML(c.name)}</span>
+          </button>`;
+      }
       return `
-        <button type="button" class="qa-cat-btn min-h-[46px] px-2 py-2 rounded-xl text-sm font-bold border transition-colors truncate ${
-          selected
-            ? 'bg-[#0b6e4f] text-white border-[#0b6e4f] shadow-sm'
-            : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-        }" data-id="${c.id}">${escapeHTML(c.name)}</button>`;
+        <button type="button" class="qa-cat-btn min-h-[46px] px-2.5 py-2 rounded-xl text-xs font-semibold bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#374151] flex items-center justify-center gap-1.5 transition-colors truncate" data-id="${c.id}">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${activeBg}"></span>
+          <span class="truncate">${escapeHTML(c.name)}</span>
+        </button>`;
     })
     .join('');
 
   return `
-    <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-end justify-center z-50">
+    <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px] flex items-end justify-center z-50">
       <article class="bg-white w-full max-w-md rounded-t-3xl p-5 pb-safe shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
         <header class="flex items-center justify-between">
-          <h3 class="text-lg font-bold text-slate-900">収支を記録</h3>
-          <button type="button" id="close-quick-add-btn" class="p-2 text-slate-400 hover:text-slate-700" aria-label="閉じる">
+          <h3 class="text-lg font-bold text-[#111827]">収支を記録</h3>
+          <button type="button" id="close-quick-add-btn" class="p-2 text-[#9CA3AF] hover:text-[#111827]" aria-label="閉じる">
             <i data-lucide="x" class="w-5 h-5"></i>
           </button>
         </header>
 
         <form id="quick-add-form" class="space-y-4">
-          <div class="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
-            <button type="button" class="qa-type-btn py-2.5 rounded-lg text-sm font-bold ${
-              quickAddState.type === 'expense' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+          <!-- High-Contrast Expense / Income Segmented Switch -->
+          <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
+            <button type="button" class="qa-type-btn py-2.5 rounded-xl text-sm font-bold transition-all ${
+              quickAddState.type === 'expense'
+                ? 'bg-[#0A6C3B] text-white shadow-sm'
+                : 'text-[#6B7280] hover:text-[#111827]'
             }" data-type="expense">支出</button>
-            <button type="button" class="qa-type-btn py-2.5 rounded-lg text-sm font-bold ${
-              quickAddState.type === 'income' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'
+            <button type="button" class="qa-type-btn py-2.5 rounded-xl text-sm font-bold transition-all ${
+              quickAddState.type === 'income'
+                ? 'bg-[#2563EB] text-white shadow-sm'
+                : 'text-[#6B7280] hover:text-[#111827]'
             }" data-type="income">収入</button>
           </div>
 
+          <!-- Big Clean Numeric Input -->
           <div class="relative">
-            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-2xl font-bold">¥</span>
-            <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-slate-50 border border-slate-300 rounded-2xl text-3xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b6e4f]" required />
+            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF] text-2xl font-bold num">¥</span>
+            <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-[#F7F8FA] rounded-2xl text-3xl font-bold text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required />
           </div>
 
+          <!-- Color-Coded Category Picker with Clear Selected State -->
           <div>
-            <div class="text-xs font-bold text-slate-500 mb-2">カテゴリを選択</div>
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-medium text-[#6B7280]">カテゴリを選択</span>
+              <span class="text-xs font-bold ${selectedCatObj ? 'text-[#0A6C3B]' : 'text-[#9CA3AF]'}">
+                ${selectedCatObj ? `選択中：${escapeHTML(selectedCatObj.name)}` : '未選択'}
+              </span>
+            </div>
             <div class="grid grid-cols-3 gap-2">${catGridHTML}</div>
           </div>
 
           ${
             quickAddState.type === 'expense'
-              ? `<div class="grid grid-cols-2 gap-2.5">
-                  <button type="button" id="qa-toggle-payment" class="py-3 px-3 rounded-xl text-sm font-bold border ${
-                    quickAddState.paymentMethod === 'card'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-300'
-                  }">${quickAddState.paymentMethod === 'card' ? '支払：クレジットカード' : '支払：現金・その他'}</button>
-                  <button type="button" id="qa-toggle-treat" class="py-3 px-3 rounded-xl text-sm font-bold border ${
-                    quickAddState.isSmallTreat
-                      ? 'bg-red-600 text-white border-red-600'
-                      : 'bg-white text-slate-700 border-slate-300'
-                  }">${quickAddState.isSmallTreat ? '小さな贅沢：ON' : '小さな贅沢：OFF'}</button>
+              ? `<div class="space-y-2.5">
+                  <!-- Crystal-Clear 2-Option Payment Method Segmented Selector (Credit Card Default!) -->
+                  <div>
+                    <div class="text-xs font-medium text-[#6B7280] mb-1.5">支払方法</div>
+                    <div class="grid grid-cols-2 gap-1.5 bg-[#EFF1F5] p-1 rounded-2xl">
+                      <button type="button" class="qa-payment-btn py-2.5 px-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        quickAddState.paymentMethod === 'card'
+                          ? 'bg-[#111827] text-white shadow-sm'
+                          : 'text-[#6B7280] hover:text-[#111827]'
+                      }" data-method="card">
+                        <i data-lucide="credit-card" class="w-4 h-4 pointer-events-none"></i>
+                        <span>クレジットカード</span>
+                      </button>
+                      <button type="button" class="qa-payment-btn py-2.5 px-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all ${
+                        quickAddState.paymentMethod === 'cash'
+                          ? 'bg-[#111827] text-white shadow-sm'
+                          : 'text-[#6B7280] hover:text-[#111827]'
+                      }" data-method="cash">
+                        <i data-lucide="banknote" class="w-4 h-4 pointer-events-none"></i>
+                        <span>現金・その他</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Unmistakable Small-Treat Toggle Switch -->
+                  <button type="button" id="qa-toggle-treat" class="w-full px-4 py-3 rounded-2xl flex items-center justify-between transition-colors ${
+                    quickAddState.isSmallTreat ? 'bg-red-50' : 'bg-[#F7F8FA]'
+                  }">
+                    <span class="text-sm font-semibold ${quickAddState.isSmallTreat ? 'text-red-700' : 'text-[#4B5563]'}">
+                      ${quickAddState.isSmallTreat ? '小さな贅沢として記録する（ON）' : '小さな贅沢としてマーク'}
+                    </span>
+                    <span class="w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                      quickAddState.isSmallTreat ? 'bg-red-600 justify-end' : 'bg-[#D1D5DB] justify-start'
+                    }">
+                      <span class="w-5 h-5 rounded-full bg-white shadow-xs block"></span>
+                    </span>
+                  </button>
                 </div>`
               : ''
           }
 
           <div class="grid grid-cols-12 gap-2.5">
-            <input type="date" id="qa-date" value="${escapeHTML(quickAddState.date)}" class="col-span-5 p-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium" required />
-            <input type="text" id="qa-memo" placeholder="店名・メモ（任意）" class="col-span-7 p-3 bg-slate-50 border border-slate-300 rounded-xl text-sm" />
+            <input type="date" id="qa-date" value="${escapeHTML(quickAddState.date)}" class="col-span-5 p-3 bg-[#F7F8FA] rounded-xl text-sm font-medium text-[#111827]" required />
+            <input type="text" id="qa-memo" placeholder="店名・メモ（任意）" class="col-span-7 p-3 bg-[#F7F8FA] rounded-xl text-sm text-[#111827]" />
           </div>
 
-          <button type="submit" class="w-full h-14 bg-[#0b6e4f] hover:bg-[#07503a] text-white font-bold text-base rounded-2xl shadow-sm">
+          <button type="submit" class="w-full h-14 bg-[#0A6C3B] hover:bg-[#07532D] text-white font-bold text-base rounded-2xl shadow-sm transition-colors">
             記録を保存する
           </button>
         </form>
@@ -1185,6 +1234,7 @@ document.body.addEventListener('click', async (e) => {
     quickAddState.isOpen = true;
     quickAddState.date = calAddBtn.dataset.date || formatDate(new Date());
     quickAddState.categoryId = null;
+    quickAddState.paymentMethod = 'card';
     quickAddState.isSmallTreat = false;
     renderModals();
     setTimeout(() => document.getElementById('qa-amount')?.focus(), 80);
@@ -1275,10 +1325,21 @@ document.body.addEventListener('click', async (e) => {
   }
 
   // Quick-Add Bottom Sheet (opened from bottom nav center button)
+  const rerenderQuickAddKeepingInputs = () => {
+    const amt = document.getElementById('qa-amount')?.value || '';
+    const memo = document.getElementById('qa-memo')?.value || '';
+    const dateVal = document.getElementById('qa-date')?.value || quickAddState.date;
+    quickAddState.date = dateVal;
+    renderModals();
+    if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
+    if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+  };
+
   if (e.target.closest('#nav-quick-add-btn') || e.target.closest('#fab-quick-add')) {
     quickAddState.isOpen = true;
     quickAddState.date = formatDate(new Date());
     quickAddState.categoryId = null;
+    quickAddState.paymentMethod = 'card';
     quickAddState.isSmallTreat = false;
     renderModals();
     setTimeout(() => document.getElementById('qa-amount')?.focus(), 80);
@@ -1286,36 +1347,27 @@ document.body.addEventListener('click', async (e) => {
   }
   if (e.target.closest('#close-quick-add-btn')) { quickAddState.isOpen = false; renderModals(); return; }
   const qaTypeBtn = e.target.closest('.qa-type-btn');
-  if (qaTypeBtn) { quickAddState.type = qaTypeBtn.dataset.type; quickAddState.categoryId = null; renderModals(); return; }
+  if (qaTypeBtn) {
+    quickAddState.type = qaTypeBtn.dataset.type;
+    quickAddState.categoryId = null;
+    rerenderQuickAddKeepingInputs();
+    return;
+  }
   const qaCatBtn = e.target.closest('.qa-cat-btn');
   if (qaCatBtn) {
     quickAddState.categoryId = qaCatBtn.dataset.id;
-    document.querySelectorAll('.qa-cat-btn').forEach((btn) => {
-      const sel = String(btn.dataset.id) === String(quickAddState.categoryId);
-      btn.className = `qa-cat-btn min-h-[46px] px-2 py-2 rounded-xl text-sm font-bold border transition-colors truncate ${
-        sel
-          ? 'bg-[#0b6e4f] text-white border-[#0b6e4f] shadow-sm'
-          : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
-      }`;
-    });
+    rerenderQuickAddKeepingInputs();
     return;
   }
-  if (e.target.closest('#qa-toggle-payment')) {
-    quickAddState.paymentMethod = quickAddState.paymentMethod === 'card' ? 'cash' : 'card';
-    const amt = document.getElementById('qa-amount')?.value || '';
-    const memo = document.getElementById('qa-memo')?.value || '';
-    renderModals();
-    if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
-    if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+  const qaPayBtn = e.target.closest('.qa-payment-btn');
+  if (qaPayBtn) {
+    quickAddState.paymentMethod = qaPayBtn.dataset.method === 'cash' ? 'cash' : 'card';
+    rerenderQuickAddKeepingInputs();
     return;
   }
   if (e.target.closest('#qa-toggle-treat')) {
     quickAddState.isSmallTreat = !quickAddState.isSmallTreat;
-    const amt = document.getElementById('qa-amount')?.value || '';
-    const memo = document.getElementById('qa-memo')?.value || '';
-    renderModals();
-    if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
-    if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+    rerenderQuickAddKeepingInputs();
     return;
   }
 
