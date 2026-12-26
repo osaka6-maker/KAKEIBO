@@ -96,6 +96,7 @@ let showMoMDiff = true;
 let isSyncing = false;
 let isGasSyncing = false;
 let isTodoistSyncing = false;
+let lastTodoistAutoSyncAt = 0;
 let lastWidgetSyncHash = '';
 let currentMocchiComment = null;
 let mocchiBubbleVisible = true;
@@ -1435,6 +1436,133 @@ const runMocchiConsultation = async () => {
   }
 };
 
+const syncTodoistShoppingList = async ({ silent = false } = {}) => {
+  if (!currentUser || !appData || !getGasWebAppUrl(appData) || isTodoistSyncing) return;
+  if (silent && Date.now() - lastTodoistAutoSyncAt < 3000) return;
+
+  const preserveTodoInput = () => {
+    const inputEl = document.getElementById('new-todo-text');
+    const dueEl = document.getElementById('new-todo-due');
+    return {
+      val: inputEl ? inputEl.value : '',
+      due: dueEl ? dueEl.value : '',
+      focused: document.activeElement === inputEl
+    };
+  };
+  const restoreTodoInput = (snap) => {
+    if (!snap || (!snap.val && !snap.focused)) return;
+    const inputEl = document.getElementById('new-todo-text');
+    const dueEl = document.getElementById('new-todo-due');
+    if (inputEl && snap.val) inputEl.value = snap.val;
+    if (dueEl && snap.due) dueEl.value = snap.due;
+    if (inputEl && snap.focused) {
+      inputEl.focus();
+      inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    }
+  };
+
+  isTodoistSyncing = true;
+  const startDraft = preserveTodoInput();
+  updateView();
+  restoreTodoInput(startDraft);
+
+  try {
+    // 1. Push any local un-synced items to Todoist「買い物リスト」project
+    let pushed = 0;
+    let updated = false;
+    for (const item of appData.todoList) {
+      if (isShoppingListTodo(item) && !item.todoistId) {
+        const addRes = await todoistAddTask(appData, {
+          content: item.text,
+          dueString: item.dueString || ''
+        });
+        if (addRes.todoistId) {
+          item.todoistId = String(addRes.todoistId);
+          pushed++;
+          updated = true;
+        }
+      }
+    }
+
+    // 2. Pull tasks from Todoist「買い物リスト」project
+    const res = await todoistPullTasks(appData);
+    const tasks = res.tasks || [];
+    const remoteIds = new Set(tasks.map((t) => String(t.id)));
+    let added = 0;
+
+    // Remove synced items that were completed or moved out of Todoist「買い物リスト」
+    const beforeLen = appData.todoList.length;
+    appData.todoList = appData.todoList.filter((item) => {
+      if (!item.todoistId) return true;
+      return remoteIds.has(String(item.todoistId));
+    });
+    const removed = Math.max(0, beforeLen - appData.todoList.length);
+    if (removed > 0) updated = true;
+
+    tasks.forEach((t) => {
+      const existing = appData.todoList.find(
+        (x) => String(x.todoistId) === String(t.id) || (isShoppingListTodo(x) && x.text === t.content)
+      );
+      if (existing) {
+        if (String(existing.todoistId || '') !== String(t.id)) {
+          existing.todoistId = String(t.id);
+          updated = true;
+        }
+        if (t.dueString && existing.dueString !== t.dueString) {
+          existing.dueString = t.dueString;
+          updated = true;
+        }
+        existing.tags = [SHOPPING_TAG];
+      } else {
+        appData.todoList.push({
+          id: generateUUID(),
+          text: t.content,
+          todoistId: String(t.id),
+          dueString: t.dueString || '',
+          tags: [SHOPPING_TAG]
+        });
+        added++;
+        updated = true;
+      }
+    });
+
+    lastTodoistAutoSyncAt = Date.now();
+    if (updated) {
+      await saveData();
+      refreshMocchiComment();
+    }
+    if (!silent) {
+      const syncedTotal = appData.todoList.filter((t) => isShoppingListTodo(t) && t.todoistId).length;
+      const diffParts = [`新規送信：${pushed}件`, `新規取得：${added}件`];
+      if (removed > 0) diffParts.push(`完了反映：${removed}件`);
+      const extraNote =
+        pushed === 0 && added === 0 && removed === 0
+          ? '\nすでに最新の状態です（KAKEIBOで「追加」した項目は登録時に自動でTodoistへ送信されています）。'
+          : '';
+      showAlert(
+        `Todoist「${SHOPPING_TAG}」プロジェクトと同期しました。\n同期済の項目：${syncedTotal}件\n${diffParts.join(' / ')}${extraNote}`
+      );
+    }
+  } catch (err) {
+    if (!silent) {
+      showAlert(err.message || 'Todoistとの同期に失敗しました');
+    } else {
+      console.warn('Todoist auto-sync failed:', err);
+    }
+  } finally {
+    isTodoistSyncing = false;
+    const endDraft = preserveTodoInput();
+    updateView();
+    restoreTodoInput(endDraft);
+  }
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && activeTab === 'todo') {
+    syncTodoistShoppingList({ silent: true });
+  }
+});
+
 // --- Click Handlers ---
 document.body.addEventListener('click', async (e) => {
   if (e.target.closest('#login-btn')) {
@@ -1448,6 +1576,7 @@ document.body.addEventListener('click', async (e) => {
     activeTab = navBtn.dataset.tab;
     if (activeTab === 'home') refreshMocchiComment();
     updateView();
+    if (activeTab === 'todo') syncTodoistShoppingList({ silent: true });
     return;
   }
 
@@ -1684,86 +1813,9 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Todoist Two-Way Sync (Push un-synced #買い物リスト items + Pull #買い物リスト from Todoist)
+  // Todoist Two-Way Sync (Push un-synced items + Pull 買い物リスト project from Todoist)
   if (e.target.closest('#pull-todoist-btn')) {
-    if (isTodoistSyncing) return;
-    isTodoistSyncing = true;
-    updateView();
-    try {
-      // 1. Push any local un-synced #買い物リスト items to Todoist first
-      let pushed = 0;
-      let updated = false;
-      for (const item of appData.todoList) {
-        if (isShoppingListTodo(item) && !item.todoistId) {
-          const addRes = await todoistAddTask(appData, {
-            content: item.text,
-            dueString: item.dueString || '',
-            labels: [SHOPPING_TAG]
-          });
-          if (addRes.todoistId) {
-            item.todoistId = String(addRes.todoistId);
-            pushed++;
-            updated = true;
-          }
-        }
-      }
-
-      // 2. Pull #買い物リスト tasks from Todoist
-      const res = await todoistPullTasks(appData);
-      const tasks = res.tasks || [];
-      const remoteIds = new Set(tasks.map((t) => String(t.id)));
-      let added = 0;
-
-      // Remove synced Todoist items that are no longer tagged #買い物リスト or were completed in Todoist
-      const beforeLen = appData.todoList.length;
-      appData.todoList = appData.todoList.filter((item) => {
-        if (!item.todoistId) return true;
-        return remoteIds.has(String(item.todoistId));
-      });
-      const removed = Math.max(0, beforeLen - appData.todoList.length);
-      if (removed > 0) updated = true;
-
-      tasks.forEach((t) => {
-        const existing = appData.todoList.find(
-          (x) => String(x.todoistId) === String(t.id) || (isShoppingListTodo(x) && x.text === t.content)
-        );
-        if (existing) {
-          existing.todoistId = String(t.id);
-          existing.tags = [SHOPPING_TAG];
-          if (t.dueString) existing.dueString = t.dueString;
-          updated = true;
-        } else {
-          appData.todoList.push({
-            id: generateUUID(),
-            text: t.content,
-            todoistId: String(t.id),
-            dueString: t.dueString || '',
-            tags: [SHOPPING_TAG]
-          });
-          added++;
-          updated = true;
-        }
-      });
-      if (updated) {
-        await saveData();
-        refreshMocchiComment();
-      }
-      const syncedTotal = appData.todoList.filter((t) => isShoppingListTodo(t) && t.todoistId).length;
-      const diffParts = [`新規送信：${pushed}件`, `新規取得：${added}件`];
-      if (removed > 0) diffParts.push(`完了反映：${removed}件`);
-      const extraNote =
-        pushed === 0 && added === 0 && removed === 0
-          ? '\nすでに最新の状態です（KAKEIBOで「追加」した項目は登録時に自動でTodoistへ送信されています）。'
-          : '';
-      showAlert(
-        `Todoist「${SHOPPING_TAG}」プロジェクトと同期しました。\n同期済の項目：${syncedTotal}件\n${diffParts.join(' / ')}${extraNote}`
-      );
-    } catch (err) {
-      showAlert(err.message || 'Todoistとの同期に失敗しました');
-    } finally {
-      isTodoistSyncing = false;
-      updateView();
-    }
+    await syncTodoistShoppingList({ silent: false });
     return;
   }
 

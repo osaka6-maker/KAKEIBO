@@ -34,12 +34,18 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
       <div>
         <h2 class="text-lg font-bold text-[#111827]">買い物リスト</h2>
         <div class="text-xs font-medium mt-0.5 ${gasConfigured ? 'text-[#0A6C3B]' : 'text-[#6B7280]'}">
-          ${gasConfigured ? `Todoist「${SHOPPING_TAG}」プロジェクトと自動同期` : 'GAS設定後にTodoist自動反映が有効になります'}
+          ${
+            !gasConfigured
+              ? 'GAS設定後にTodoist自動反映が有効になります'
+              : isTodoistSyncing
+                ? `Todoist「${SHOPPING_TAG}」と同期中...`
+                : `Todoist「${SHOPPING_TAG}」と開くたびに自動同期`
+          }
         </div>
       </div>
       <button type="button" id="pull-todoist-btn" ${isTodoistSyncing ? 'disabled' : ''} class="shrink-0 card-surface hover:bg-[#F7F8FA] text-[#111827] text-xs font-semibold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 disabled:opacity-50">
         <i data-lucide="refresh-cw" class="w-4 h-4 ${isTodoistSyncing ? 'animate-spin' : ''}"></i>
-        <span>Todoist同期</span>
+        <span>${isTodoistSyncing ? '同期中' : 'Todoist同期'}</span>
       </button>
     </div>
 
