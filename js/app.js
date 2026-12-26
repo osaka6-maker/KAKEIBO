@@ -1756,7 +1756,7 @@ document.body.addEventListener('click', async (e) => {
           ? '\nすでに最新の状態です（KAKEIBOで「追加」した項目は登録時に自動でTodoistへ送信されています）。'
           : '';
       showAlert(
-        `Todoist（@${SHOPPING_TAG}）と同期しました。\n同期済の項目：${syncedTotal}件\n${diffParts.join(' / ')}${extraNote}`
+        `Todoist「${SHOPPING_TAG}」プロジェクトと同期しました。\n同期済の項目：${syncedTotal}件\n${diffParts.join(' / ')}${extraNote}`
       );
     } catch (err) {
       showAlert(err.message || 'Todoistとの同期に失敗しました');

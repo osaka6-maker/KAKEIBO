@@ -6,8 +6,8 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
   const listHTML =
     todos.length === 0
       ? `<li class="card-surface p-8 text-center text-sm text-[#6B7280] leading-relaxed">
-          #${SHOPPING_TAG} の項目はまだありません。<br>
-          ここで追加すると Todoist にも #${SHOPPING_TAG} タグ付きで自動登録されます。
+          「${SHOPPING_TAG}」の項目はまだありません。<br>
+          ここで追加すると Todoist の「${SHOPPING_TAG}」プロジェクトへ自動登録されます。
         </li>`
       : todos
           .map(
@@ -34,7 +34,7 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
       <div>
         <h2 class="text-lg font-bold text-[#111827]">買い物リスト</h2>
         <div class="text-xs font-medium mt-0.5 ${gasConfigured ? 'text-[#0A6C3B]' : 'text-[#6B7280]'}">
-          ${gasConfigured ? `Todoist #${SHOPPING_TAG} タグのみ自動同期` : 'GAS設定後にTodoist自動反映が有効になります'}
+          ${gasConfigured ? `Todoist「${SHOPPING_TAG}」プロジェクトと自動同期` : 'GAS設定後にTodoist自動反映が有効になります'}
         </div>
       </div>
       <button type="button" id="pull-todoist-btn" ${isTodoistSyncing ? 'disabled' : ''} class="shrink-0 card-surface hover:bg-[#F7F8FA] text-[#111827] text-xs font-semibold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 disabled:opacity-50">
@@ -44,7 +44,7 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
     </div>
 
     <form id="add-todo-form" class="card-surface p-5 space-y-3">
-      <input type="text" id="new-todo-text" placeholder="買うものを入力（#${SHOPPING_TAG} タグが自動付与）" class="w-full p-3.5 text-base rounded-2xl bg-[#F7F8FA] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required />
+      <input type="text" id="new-todo-text" placeholder="買うものを入力（Todoist「${SHOPPING_TAG}」へ自動反映）" class="w-full p-3.5 text-base rounded-2xl bg-[#F7F8FA] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required />
       <div class="flex items-center justify-between gap-3">
         <select id="new-todo-due" class="p-3 rounded-xl bg-[#F7F8FA] text-sm font-medium text-[#374151] flex-1">
           <option value="">期限なし</option>
