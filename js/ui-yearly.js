@@ -5,6 +5,7 @@ import {
   getCategoryStyle,
   getCycle
 } from './cycle.js';
+import { computeFurusatoLimit2026 } from './payslip.js';
 import { MONTHLY_REDUCTION_GOAL } from './config.js';
 
 const renderInfoBtn = (topic, label) => `
@@ -355,12 +356,111 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     `;
   };
 
-  // --- Sub-tab 3: Base Salary Defense (with Info Tooltips!) & Editable Fixed Costs ---
+  // --- Sub-tab 3: Payslip PDF Import, Furusato Nozei Calculator, Base Salary Defense & Fixed Costs ---
   const renderIncomeAndFixedSubTab = () => {
     const fixedTotalMonth = (appData.fixedCosts || []).reduce((s, fc) => s + (Number(fc.amount) || 0), 0);
+    const furusatoCfg = appData?.v2Settings?.furusatoConfig || {};
+    const furusato = computeFurusatoLimit2026({
+      salaryRecords: defense.salaryRecords || [],
+      targetYear,
+      furusatoConfig: furusatoCfg
+    });
 
     return `
-      <!-- 1-Month Advance Buffer (Clean Light Card with Accent) -->
+      <!-- Payslip PDF Quick Import Banner (Single or Full-Year Multi-PDF!) -->
+      <section class="card-surface p-5 space-y-3" aria-label="給与明細PDF読込">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-[#111827]">給与明細PDFを自動読込</h3>
+            <p class="text-xs text-[#6B7280] mt-0.5">1ヶ月分でも1年分まとめてでもOK（端末内処理）</p>
+          </div>
+          <button type="button" id="trigger-payslip-pdf-btn" class="shrink-0 bg-[#0A6C3B] hover:bg-[#07532D] text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 transition-colors">
+            <i data-lucide="file-up" class="w-4 h-4"></i>
+            <span>PDF読込</span>
+          </button>
+          <input type="file" id="payslip-pdf-input" accept="application/pdf,.pdf" multiple class="hidden">
+        </div>
+      </section>
+
+      <!-- Furusato Nozei 2026 Limit Card (Single Salaried Employee) -->
+      <section class="card-surface p-5 space-y-3.5" aria-label="ふるさと納税上限額">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-bold text-[#111827] inline-flex items-center">
+            <span>${targetYear}年 ふるさと納税 上限目安</span>
+            ${renderInfoBtn('furusato', 'ふるさと納税上限額')}
+          </h3>
+          <span class="text-xs font-medium text-[#6B7280]">独身・会社員</span>
+        </div>
+
+        ${
+          furusato.hasPayslipData
+            ? `<div class="flex items-end justify-between gap-3">
+                <div>
+                  <div class="text-xs text-[#6B7280]">おすすめ安全上限（自己負担2,000円）</div>
+                  <div class="num text-3xl font-bold text-[#0A6C3B] mt-0.5">${formatCurrency(furusato.safeLimit)}</div>
+                  <div class="text-xs text-[#6B7280] mt-1 num">理論上限 ${formatCurrency(furusato.theoreticalMax)}（${escapeHTML(furusato.basisLabel)}）</div>
+                </div>
+                ${
+                  furusato.donatedThisYear > 0
+                    ? `<div class="text-right shrink-0">
+                        <div class="text-xs text-[#6B7280]">残り寄付枠</div>
+                        <div class="num text-lg font-bold text-[#111827]">${formatCurrency(furusato.remainingSafeLimit)}</div>
+                      </div>`
+                    : ''
+                }
+              </div>
+
+              <div class="grid grid-cols-3 gap-2 pt-3 border-t border-[#F1F3F5] text-left">
+                <div>
+                  <div class="text-xs text-[#6B7280]">${furusato.isProjected ? '推定課税年収' : '年間課税年収'}</div>
+                  <div class="num text-sm font-semibold text-[#111827] mt-0.5">${formatCurrency(furusato.annualTaxableSalary)}</div>
+                </div>
+                <div>
+                  <div class="text-xs text-[#6B7280]">${furusato.isProjected ? '推定社保計' : '年間社保計'}</div>
+                  <div class="num text-sm font-semibold text-[#111827] mt-0.5">${formatCurrency(furusato.annualSocialInsurance)}</div>
+                </div>
+                <div>
+                  <div class="text-xs text-[#6B7280]">所得税率</div>
+                  <div class="num text-sm font-semibold text-[#111827] mt-0.5">${furusato.incomeTaxRatePct}%</div>
+                </div>
+              </div>
+
+              ${
+                furusato.hasDcInPayslip
+                  ? `<p class="text-xs text-[#6B7280] leading-relaxed">※ 給与明細の確定拠出年金掛金は「年間源泉対象額」に反映済のため二重入力は不要です。</p>`
+                  : ''
+              }
+
+              <details class="pt-2 border-t border-[#F1F3F5]">
+                <summary class="flex items-center justify-between cursor-pointer text-xs font-semibold text-[#4B5563]">
+                  <span>賞与見込み・寄付済額を調整する</span>
+                  <i data-lucide="chevron-down" class="w-4 h-4 text-[#9CA3AF]"></i>
+                </summary>
+                <form id="furusato-config-form" class="mt-3 space-y-2.5">
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-xs text-[#6B7280] mb-1">年間賞与見込（未読込分）</label>
+                      <input type="number" id="furu-bonus" value="${Number(furusatoCfg.estimatedAnnualBonus) || 0}" class="num w-full p-2.5 rounded-xl text-sm font-semibold bg-[#F7F8FA]" min="0">
+                    </div>
+                    <div>
+                      <label class="block text-xs text-[#6B7280] mb-1">今年すでに寄付した額</label>
+                      <input type="number" id="furu-donated" value="${Number(furusatoCfg.donatedThisYear) || 0}" class="num w-full p-2.5 rounded-xl text-sm font-semibold bg-[#F7F8FA]" min="0">
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-xs text-[#6B7280] mb-1">生命保険料などその他控除（任意）</label>
+                    <input type="number" id="furu-other-ded" value="${Number(furusatoCfg.otherDeductions) || 0}" class="num w-full p-2.5 rounded-xl text-sm font-semibold bg-[#F7F8FA]" min="0">
+                  </div>
+                  <button type="submit" class="w-full bg-[#111827] text-white py-2.5 rounded-xl text-xs font-semibold">条件を反映して再計算</button>
+                </form>
+              </details>`
+            : `<div class="py-3 text-sm text-[#6B7280] leading-relaxed">
+                上の「PDF読込」から給与明細PDFを読み込むと、${targetYear}年のふるさと納税上限額（令和8年税制・独身基準）を自動算出します。
+              </div>`
+        }
+      </section>
+
+      <!-- 1-Month Advance Buffer -->
       <section class="card-surface p-5 space-y-3">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-bold text-[#111827] inline-flex items-center">
@@ -426,11 +526,15 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
                   .map(
                     (r) => `
                 <div class="py-3 flex items-center justify-between gap-2">
-                  <div>
-                    <div class="text-sm font-semibold text-[#111827]">${escapeHTML(r.monthKey)}</div>
+                  <div class="min-w-0">
+                    <div class="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                      <span>${escapeHTML(r.monthKey)}${r.isBonus ? '（賞与）' : ''}</span>
+                      ${r.netPay ? `<span class="num text-xs text-[#0A6C3B] font-semibold">手取 ${formatCurrency(r.netPay)}</span>` : ''}
+                      ${r.overtimeHours ? `<span class="num text-xs text-[#6B7280]">残業 ${escapeHTML(r.overtimeHours)}</span>` : ''}
+                    </div>
                     <div class="text-xs text-[#6B7280] num mt-0.5">基本給 ${formatCurrency(r.baseNet)} / 残業代貯蓄 +${formatCurrency((r.overtimeNet || 0) + (r.bonusNet || 0))}</div>
                   </div>
-                  <button type="button" class="del-salary-record-btn text-[#9CA3AF] hover:text-red-600 p-1.5" data-id="${escapeHTML(r.id)}" aria-label="削除">
+                  <button type="button" class="del-salary-record-btn text-[#9CA3AF] hover:text-red-600 p-1.5 shrink-0" data-id="${escapeHTML(r.id)}" aria-label="削除">
                     <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
                   </button>
                 </div>`

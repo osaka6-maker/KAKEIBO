@@ -51,6 +51,7 @@ import {
   parseVpassCsvText,
   readCsvFileAutoEncoding
 } from './export.js';
+import { computeFurusatoLimit2026, extractPayslipFromPdfFile } from './payslip.js';
 import { renderHomeHTML } from './ui-home.js';
 import { renderCalendarHTML } from './ui-calendar.js';
 import { renderHistoryHTML } from './ui-history.js';
@@ -187,6 +188,7 @@ const modalState = {
   editExp: { isOpen: false, expId: null, source: 'manual' },
   editCalEvent: { isOpen: false, eventId: null },
   editFixed: { isOpen: false, fixedId: null },
+  payslipImport: { isOpen: false, items: [], updateBaseSalary: true },
   autoClassify: { isOpen: false, scope: 'all', items: [] },
   editSpecial: { isOpen: false, stId: null },
   deleteCat: { isOpen: false, catId: null },
@@ -212,6 +214,10 @@ const INFO_HELP_TOPICS = {
   overtime_buffer: {
     title: '残業代貯蓄（1ヶ月前払いクッション）',
     body: '給料記録で入力した「残業代」と「手当・賞与」の累計です。\n\n生活費とは切り離して貯めておき、前払い目標額の100%達成を目指します。'
+  },
+  furusato: {
+    title: 'ふるさと納税 上限目安（令和8年・独身）',
+    body: '令和8年（2026年）の税制（給与所得控除 最低74万円・所得税基礎控除 104万円・住民税基礎控除 43万円）にもとづき、給与明細PDFの「年間源泉対象額」「年間社会保険料」から自己負担2,000円で収まる上限額を算出しています。\n\n・1〜11月分のみ読込時は累計を12ヶ月換算して推定します。\n・12月分（または1年分）を読み込むと年間確定ベースに切り替わります。\n・安全上限は理論上限から余裕を2,000円差し引いた1,000円単位の目安です。'
   }
 };
 
@@ -265,6 +271,9 @@ const sanitizeAppData = () => {
   }
   if (!Array.isArray(appData.v2Settings.salaryRecords)) {
     appData.v2Settings.salaryRecords = [];
+  }
+  if (!appData.v2Settings.furusatoConfig) {
+    appData.v2Settings.furusatoConfig = { estimatedAnnualBonus: 0, otherDeductions: 0, donatedThisYear: 0 };
   }
   if (!appData.v2Settings.averageConfig) {
     appData.v2Settings.averageConfig = { excludeCycles: [], includeCycles: [] };
@@ -886,6 +895,87 @@ const renderModals = () => {
           </div>
           <p class="text-sm text-[#4B5563] leading-relaxed whitespace-pre-line">${escapeHTML(modalState.infoHelp.body)}</p>
           <button type="button" id="ok-info-help-btn" class="w-full bg-[#111827] text-white py-3 rounded-2xl font-semibold text-sm">わかりました</button>
+        </article>
+      </div>`;
+  }
+
+  if (modalState.payslipImport.isOpen) {
+    const items = modalState.payslipImport.items || [];
+    const mergedPreview = [...(appData.v2Settings.salaryRecords || [])];
+    items.forEach((p) => {
+      const idx = mergedPreview.findIndex((r) => r.monthKey === p.monthKey && Boolean(r.isBonus) === Boolean(p.isBonus));
+      const rec = {
+        monthKey: p.monthKey,
+        isBonus: p.isBonus,
+        baseNet: p.baseNet,
+        overtimeNet: p.overtimeNet,
+        bonusNet: p.bonusNet,
+        grossPay: p.grossPay,
+        netPay: p.netPay,
+        socialInsurance: p.socialInsurance,
+        dcDeduction: p.dcDeduction,
+        ytdGross: p.ytdGross,
+        ytdTaxable: p.ytdTaxable,
+        ytdSocialInsurance: p.ytdSocialInsurance,
+        ytdIncomeTax: p.ytdIncomeTax
+      };
+      if (idx !== -1) mergedPreview[idx] = rec;
+      else mergedPreview.push(rec);
+    });
+    const previewYear = items[0]?.year || yearlyState.year;
+    const previewFurusato = computeFurusatoLimit2026({
+      salaryRecords: mergedPreview,
+      targetYear: previewYear,
+      furusatoConfig: appData.v2Settings?.furusatoConfig || {}
+    });
+
+    const rowsHTML = items
+      .map(
+        (p) => `
+        <div class="p-4 bg-[#F7F8FA] rounded-2xl space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-bold text-[#111827]">${escapeHTML(p.monthKey)}${p.isBonus ? '（賞与）' : ' 給与明細'}</span>
+            <span class="num text-base font-bold text-[#0A6C3B]">手取 ${formatCurrency(p.netPay)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-[#4B5563] num">
+            <div>総支給額：${formatCurrency(p.grossPay)}</div>
+            <div>控除合計：${formatCurrency(p.totalDeduction)}</div>
+            <div>基本給相当：<strong>${formatCurrency(p.baseNet)}</strong></div>
+            <div>残業手当：<strong>${formatCurrency(p.overtimePay)}</strong>${p.overtimeHours ? ` (${escapeHTML(p.overtimeHours)})` : ''}</div>
+            ${p.ytdTaxable ? `<div>年間源泉累計：${formatCurrency(p.ytdTaxable)}</div>` : ''}
+            ${p.ytdSocialInsurance ? `<div>年間社保累計：${formatCurrency(p.ytdSocialInsurance)}</div>` : ''}
+          </div>
+        </div>`
+      )
+      .join('');
+
+    html += `
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/55 flex items-end sm:items-center justify-center z-50 sm:p-4">
+        <article class="bg-white rounded-t-3xl sm:rounded-3xl p-6 pb-safe w-full max-w-md shadow-2xl space-y-4 max-h-[88dvh] flex flex-col">
+          <div class="flex items-center justify-between shrink-0">
+            <h3 class="font-bold text-lg text-[#111827]">給与明細PDF 読み取り結果（${items.length}件）</h3>
+            <button type="button" id="close-payslip-modal-btn" class="p-1.5 text-[#9CA3AF] hover:text-[#111827]"><i data-lucide="x" class="w-5 h-5"></i></button>
+          </div>
+          <div class="flex-1 overflow-y-auto space-y-3">
+            ${rowsHTML}
+            ${
+              previewFurusato.hasPayslipData
+                ? `<div class="p-4 rounded-2xl bg-[#EFF7F2] space-y-1">
+                    <div class="text-xs font-semibold text-[#0A6C3B]">${previewYear}年 ふるさと納税 安全上限目安（独身）</div>
+                    <div class="num text-2xl font-bold text-[#0A6C3B]">${formatCurrency(previewFurusato.safeLimit)}</div>
+                    <div class="text-xs text-[#4B5563] num">理論上限 ${formatCurrency(previewFurusato.theoreticalMax)} / ${escapeHTML(previewFurusato.basisLabel)}</div>
+                  </div>`
+                : ''
+            }
+          </div>
+          <label class="flex items-center gap-2.5 text-sm font-medium text-[#374151] shrink-0">
+            <input type="checkbox" id="payslip-update-base-check" class="w-4 h-4 rounded text-[#0A6C3B]" ${modalState.payslipImport.updateBaseSalary ? 'checked' : ''}>
+            <span>基本給オンリー防衛ラインの基本給手取りも更新する</span>
+          </label>
+          <div class="flex gap-2.5 shrink-0">
+            <button type="button" id="cancel-payslip-modal-btn" class="flex-1 bg-[#F7F8FA] py-3.5 rounded-2xl font-semibold text-sm text-[#4B5563]">キャンセル</button>
+            <button type="button" id="exec-payslip-import-btn" class="flex-1 bg-[#0A6C3B] hover:bg-[#07532D] text-white py-3.5 rounded-2xl font-semibold text-sm">家計簿に反映する</button>
+          </div>
         </article>
       </div>`;
   }
@@ -1901,6 +1991,67 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
+  // Payslip PDF Import Triggers & Apply
+  if (e.target.closest('#trigger-payslip-pdf-btn')) {
+    document.getElementById('payslip-pdf-input')?.click();
+    return;
+  }
+  if (e.target.closest('#close-payslip-modal-btn') || e.target.closest('#cancel-payslip-modal-btn')) {
+    modalState.payslipImport = { isOpen: false, items: [], updateBaseSalary: true };
+    renderModals();
+    return;
+  }
+  if (e.target.closest('#exec-payslip-import-btn')) {
+    const items = modalState.payslipImport.items || [];
+    const updateBase = Boolean(document.getElementById('payslip-update-base-check')?.checked);
+    if (!items.length) return;
+
+    items.forEach((p) => {
+      const idx = appData.v2Settings.salaryRecords.findIndex(
+        (r) => r.monthKey === p.monthKey && Boolean(r.isBonus) === Boolean(p.isBonus)
+      );
+      const record = {
+        id: idx !== -1 ? appData.v2Settings.salaryRecords[idx].id : generateUUID(),
+        monthKey: p.monthKey,
+        payDate: p.payDate,
+        isBonus: Boolean(p.isBonus),
+        baseNet: p.baseNet,
+        overtimeNet: p.overtimeNet,
+        bonusNet: p.bonusNet,
+        grossPay: p.grossPay,
+        totalDeduction: p.totalDeduction,
+        netPay: p.netPay,
+        socialInsurance: p.socialInsurance,
+        incomeTax: p.incomeTax,
+        residentTax: p.residentTax,
+        companyHousingRent: p.companyHousingRent,
+        dcDeduction: p.dcDeduction,
+        overtimeHours: p.overtimeHours,
+        ytdGross: p.ytdGross,
+        ytdTaxable: p.ytdTaxable,
+        ytdSocialInsurance: p.ytdSocialInsurance,
+        ytdIncomeTax: p.ytdIncomeTax,
+        note: p.fileName || '給与明細PDF',
+        source: 'payslip_pdf',
+        createdAt: new Date().toISOString()
+      };
+      if (idx !== -1) appData.v2Settings.salaryRecords[idx] = record;
+      else appData.v2Settings.salaryRecords.push(record);
+    });
+
+    const regularItems = items.filter((p) => !p.isBonus && p.baseNet > 0).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+    if (updateBase && regularItems.length > 0) {
+      appData.v2Settings.incomeProfile.baseSalaryNet = regularItems[0].baseNet;
+    }
+
+    if (items[0]?.year) yearlyState.year = items[0].year;
+    modalState.payslipImport = { isOpen: false, items: [], updateBaseSalary: true };
+    await saveData();
+    showAlert(`${items.length}件の給与明細を反映し、ふるさと納税の上限目安を更新しました。`);
+    updateView();
+    return;
+  }
+
   // Fixed Cost Edit Modal (This Month vs Next Month)
   const editFixedBtn = e.target.closest('.edit-fixed-btn');
   if (editFixedBtn) {
@@ -1998,6 +2149,17 @@ document.body.addEventListener('submit', async (e) => {
     showAlert(
       `${monthKey} の給料を記録しました。\n基本給：${formatCurrency(baseNet)}\n残業代貯蓄：+${formatCurrency(overtimeNet + bonusNet)}`
     );
+    updateView();
+    return;
+  }
+
+  if (e.target.id === 'furusato-config-form') {
+    appData.v2Settings.furusatoConfig = {
+      estimatedAnnualBonus: Math.max(0, parseInt(document.getElementById('furu-bonus')?.value, 10) || 0),
+      donatedThisYear: Math.max(0, parseInt(document.getElementById('furu-donated')?.value, 10) || 0),
+      otherDeductions: Math.max(0, parseInt(document.getElementById('furu-other-ded')?.value, 10) || 0)
+    };
+    await saveData();
     updateView();
     return;
   }
@@ -2304,6 +2466,32 @@ document.body.addEventListener('change', async (e) => {
     appData.settings.showMoMDiff = showMoMDiff;
     await saveData();
     updateView();
+    return;
+  }
+
+  if (e.target.id === 'payslip-pdf-input') {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    try {
+      const parsedList = [];
+      for (const f of files) {
+        const parsed = await extractPayslipFromPdfFile(f);
+        if (parsed.netPay > 0 || parsed.grossPay > 0) {
+          parsedList.push(parsed);
+        }
+      }
+      e.target.value = '';
+      if (!parsedList.length) {
+        showAlert('PDFから給与金額を読み取れませんでした。テキスト選択可能な給与明細PDFをお試しください。');
+        return;
+      }
+      parsedList.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+      modalState.payslipImport = { isOpen: true, items: parsedList, updateBaseSalary: true };
+      renderModals();
+    } catch (err) {
+      e.target.value = '';
+      showAlert(`PDFの読み取りに失敗しました: ${err.message || err}`);
+    }
     return;
   }
 

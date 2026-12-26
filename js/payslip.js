@@ -1,0 +1,567 @@
+/**
+ * Client-side Japanese Payslip PDF Parser (PDF.js) + 2026 (令和8年分) Furusato Nozei Calculator
+ * Runs 100% locally in the browser — payslip PDFs never leave the user's device.
+ */
+
+const PDFJS_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.min.mjs';
+const PDFJS_WORKER_CDN = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.8.69/build/pdf.worker.min.mjs';
+
+let pdfjsLibPromise = null;
+
+const loadPdfJs = async () => {
+  if (!pdfjsLibPromise) {
+    pdfjsLibPromise = import(PDFJS_CDN).then((lib) => {
+      if (lib.GlobalWorkerOptions) {
+        lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_CDN;
+      }
+      return lib;
+    });
+  }
+  return pdfjsLibPromise;
+};
+
+const normalizeStr = (s) =>
+  String(s || '')
+    .normalize('NFKC')
+    .replace(/\u3000/g, ' ')
+    .trim();
+
+const parseSignedInt = (str) => {
+  const cleaned = normalizeStr(str).replace(/[,¥円\s]/g, '');
+  if (!/^-?\d+$/.test(cleaned)) return null;
+  return parseInt(cleaned, 10);
+};
+
+const isNumericToken = (str) => {
+  const cleaned = normalizeStr(str).replace(/[,¥円\s]/g, '');
+  return /^-?\d+$/.test(cleaned);
+};
+
+const isTimeToken = (str) => /^\d{1,3}:\d{2}$/.test(normalizeStr(str));
+
+/**
+ * Parse a payslip from PDF.js text items with (x, y, width) coordinates.
+ * Handles multi-line headers (e.g. "子ども・子育て支援" + "金") and matches values directly below labels.
+ */
+export const parsePayslipFromItems = (items = [], fallbackFileName = '') => {
+  const normalized = items
+    .map((it) => ({
+      str: normalizeStr(it.str),
+      x: Number(it.x ?? it.transform?.[4] ?? 0),
+      y: Number(it.y ?? it.transform?.[5] ?? 0),
+      w: Number(it.width ?? it.w ?? 0)
+    }))
+    .filter((it) => it.str.length > 0);
+
+  // Build plain text lines (top-to-bottom, left-to-right) for header metadata & fallback
+  const byLine = [];
+  normalized
+    .slice()
+    .sort((a, b) => b.y - a.y || a.x - b.x)
+    .forEach((it) => {
+      const existing = byLine.find((row) => Math.abs(row.y - it.y) <= 4);
+      if (existing) {
+        existing.items.push(it);
+      } else {
+        byLine.push({ y: it.y, items: [it] });
+      }
+    });
+
+  const plainLines = byLine.map((row) =>
+    row.items
+      .sort((a, b) => a.x - b.x)
+      .map((i) => i.str)
+      .join(' ')
+  );
+  const fullText = plainLines.join('\n');
+
+  // Merge multi-line text labels within the same table cell (same X center, small vertical gap)
+  const cells = normalized.map((it) => ({
+    str: it.str,
+    cx: it.x + it.w / 2,
+    x: it.x,
+    y: it.y,
+    w: it.w,
+    merged: false
+  }));
+
+  const mergedCells = [];
+  cells
+    .sort((a, b) => b.y - a.y || a.x - b.x)
+    .forEach((cell) => {
+      if (isNumericToken(cell.str) || isTimeToken(cell.str)) {
+        mergedCells.push(cell);
+        return;
+      }
+      const parent = mergedCells.find(
+        (p) =>
+          !isNumericToken(p.str) &&
+          !isTimeToken(p.str) &&
+          Math.abs(p.cx - cell.cx) <= 26 &&
+          p.y - cell.y > 2 &&
+          p.y - cell.y <= 18
+      );
+      if (parent) {
+        parent.str += cell.str;
+        parent.y = (parent.y + cell.y) / 2;
+      } else {
+        mergedCells.push(cell);
+      }
+    });
+
+  const findValueBelowLabel = (labelMatchers, { allowTime = false } = {}) => {
+    const labelCell = mergedCells.find((c) => {
+      const compact = c.str.replace(/\s+/g, '');
+      return labelMatchers.some((m) => (m instanceof RegExp ? m.test(compact) : compact === m));
+    });
+    if (!labelCell) return null;
+
+    let best = null;
+    let bestScore = Infinity;
+    for (const cand of mergedCells) {
+      if (cand === labelCell) continue;
+      if (allowTime ? !isTimeToken(cand.str) && !isNumericToken(cand.str) : !isNumericToken(cand.str)) continue;
+      const dy = labelCell.y - cand.y;
+      const dx = Math.abs(labelCell.cx - cand.cx);
+      if (dy > 4 && dy <= 55 && dx <= 45) {
+        const score = dy + dx * 1.4;
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+    }
+    if (!best) return null;
+    return allowTime ? best.str : parseSignedInt(best.str);
+  };
+
+  // Fallback parser from plain lines if coordinates were sparse
+  const textFallback = parsePayslipFromPlainText(fullText, fallbackFileName);
+
+  const pickNum = (matchers, fallbackVal = 0) => {
+    const v = findValueBelowLabel(matchers);
+    return v !== null ? v : fallbackVal;
+  };
+
+  const monthMatch =
+    fullText.match(/(\d{4})年\s*(\d{1,2})月分/) ||
+    normalizeStr(fallbackFileName).match(/(\d{4})年\s*(\d{1,2})月/) ||
+    fullText.match(/支給日\s*(\d{4})年\s*(\d{1,2})月/);
+  const payDateMatch = fullText.match(/支給日\s*(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/);
+  const isBonus = /賞与/.test(fullText) || /賞与/.test(normalizeStr(fallbackFileName));
+
+  const year = monthMatch ? Number(monthMatch[1]) : new Date().getFullYear();
+  const month = monthMatch ? Number(monthMatch[2]) : new Date().getMonth() + 1;
+  const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+  const payDate = payDateMatch
+    ? `${payDateMatch[1]}-${String(payDateMatch[2]).padStart(2, '0')}-${String(payDateMatch[3]).padStart(2, '0')}`
+    : '';
+
+  const grossPay = pickNum(['総支給額', '支給合計'], textFallback.grossPay);
+  const totalDeduction = pickNum(['控除合計', '控除計'], textFallback.totalDeduction);
+  const netPay = pickNum(['差引支給額', '口座1振込額', '振込支給額', '手取額'], textFallback.netPay);
+
+  const overtimePay =
+    pickNum(['残業手当', '時間外手当', '普通残業手当'], textFallback.overtimePay) +
+    pickNum(['休日出勤手当', '休日手当'], 0) +
+    pickNum(['深夜手当', '深夜残業手当'], 0);
+
+  const commuteNonTaxable = pickNum(['通勤手当/非課税', '非課税通勤費', '非課税通勤手当'], textFallback.commuteNonTaxable);
+  const dcRaw = pickNum(['確定拠出年金掛金', '確定拠出年金', '選択制DC'], textFallback.dcRaw);
+  const dcDeduction = Math.abs(dcRaw || 0);
+
+  const healthIns = pickNum(['健康保険料', '健康保険'], textFallback.healthIns);
+  const childSupportIns = pickNum([/^子ども.*子育て支援金?$/, '子ども子育て支援金'], textFallback.childSupportIns);
+  const pensionIns = pickNum(['厚生年金保険料', '厚生年金'], textFallback.pensionIns);
+  const employmentIns = pickNum(['雇用保険料', '雇用保険'], textFallback.employmentIns);
+  const careIns = pickNum(['介護保険料', '介護保険'], textFallback.careIns);
+  const socialInsurance = healthIns + childSupportIns + pensionIns + employmentIns + careIns;
+
+  const incomeTax = pickNum(['所得税'], textFallback.incomeTax);
+  const residentTax = pickNum(['住民税'], textFallback.residentTax);
+  const companyHousingRent = pickNum(['家賃', '社宅費', '寮費'], textFallback.companyHousingRent);
+
+  const ytdGross = pickNum(['年間総支給額'], textFallback.ytdGross);
+  const ytdTaxable = pickNum(['年間源泉対象額', '年間課税支給額', '課税対象額累計'], textFallback.ytdTaxable);
+  const ytdSocialInsurance = pickNum(['年間社会保険料', '社会保険料累計'], textFallback.ytdSocialInsurance);
+  const ytdIncomeTax = pickNum(['年間所得税', '所得税累計'], textFallback.ytdIncomeTax);
+
+  const overtimeHours =
+    findValueBelowLabel([/^法定外時間/, '時間外時間', '残業時間'], { allowTime: true }) ||
+    textFallback.overtimeHours ||
+    '';
+
+  const baseNet = isBonus ? 0 : Math.max(0, netPay - overtimePay);
+  const overtimeNet = isBonus ? 0 : overtimePay;
+  const bonusNet = isBonus ? netPay : 0;
+
+  return {
+    fileName: fallbackFileName,
+    year,
+    month,
+    monthKey,
+    payDate,
+    isBonus,
+    grossPay,
+    totalDeduction,
+    netPay,
+    baseNet,
+    overtimeNet,
+    bonusNet,
+    overtimePay,
+    overtimeHours,
+    commuteNonTaxable,
+    dcDeduction,
+    healthIns,
+    childSupportIns,
+    pensionIns,
+    employmentIns,
+    careIns,
+    socialInsurance,
+    incomeTax,
+    residentTax,
+    companyHousingRent,
+    ytdGross,
+    ytdTaxable,
+    ytdSocialInsurance,
+    ytdIncomeTax
+  };
+};
+
+/**
+ * Pure plain-text payslip table parser (works without coordinates & used in Node unit tests).
+ */
+export const parsePayslipFromPlainText = (rawText, fallbackFileName = '') => {
+  const text = normalizeStr(rawText);
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Rejoin multi-line wrapped header "子ども・子育て支援" + "金"
+  const mergedLines = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === '金' && mergedLines.length > 0 && mergedLines[mergedLines.length - 1].includes('子ども・子育て支援')) {
+      mergedLines[mergedLines.length - 1] += '金';
+      continue;
+    }
+    if (
+      mergedLines.length > 0 &&
+      mergedLines[mergedLines.length - 1].startsWith('控除 ') &&
+      !isNumericToken(line.split(/\s+/)[0]) &&
+      !line.startsWith('控除合計') &&
+      !line.startsWith('支払') &&
+      !line.startsWith('累計')
+    ) {
+      mergedLines[mergedLines.length - 1] += ' ' + line;
+      continue;
+    }
+    mergedLines.push(line);
+  }
+
+  const kv = {};
+  const rowPrefixes = new Set(['勤怠', '支給', '控除', '支払', '累計']);
+
+  for (let i = 0; i < mergedLines.length - 1; i++) {
+    const headerTokens = mergedLines[i].split(/\s+/).filter((t) => !rowPrefixes.has(t));
+    const valTokens = mergedLines[i + 1].split(/\s+/);
+    const allValsData = valTokens.length > 0 && valTokens.every((t) => isNumericToken(t) || isTimeToken(t));
+    if (allValsData && headerTokens.length === valTokens.length) {
+      headerTokens.forEach((h, idx) => {
+        kv[h] = valTokens[idx];
+      });
+    }
+  }
+
+  const getNum = (keys) => {
+    for (const k of keys) {
+      for (const [hk, hv] of Object.entries(kv)) {
+        if (hk === k || hk.includes(k)) {
+          const parsed = parseSignedInt(hv);
+          if (parsed !== null) return parsed;
+        }
+      }
+    }
+    return 0;
+  };
+
+  const getRaw = (keys) => {
+    for (const k of keys) {
+      for (const [hk, hv] of Object.entries(kv)) {
+        if (hk === k || hk.includes(k)) return hv;
+      }
+    }
+    return '';
+  };
+
+  const monthMatch =
+    text.match(/(\d{4})年\s*(\d{1,2})月分/) ||
+    normalizeStr(fallbackFileName).match(/(\d{4})年\s*(\d{1,2})月/) ||
+    text.match(/支給日\s*(\d{4})年\s*(\d{1,2})月/);
+  const payDateMatch = text.match(/支給日\s*(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日/);
+  const isBonus = /賞与/.test(text) || /賞与/.test(normalizeStr(fallbackFileName));
+
+  const year = monthMatch ? Number(monthMatch[1]) : new Date().getFullYear();
+  const month = monthMatch ? Number(monthMatch[2]) : new Date().getMonth() + 1;
+  const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+  const payDate = payDateMatch
+    ? `${payDateMatch[1]}-${String(payDateMatch[2]).padStart(2, '0')}-${String(payDateMatch[3]).padStart(2, '0')}`
+    : '';
+
+  const grossPay = getNum(['総支給額', '支給合計']);
+  const totalDeduction = getNum(['控除合計', '控除計']);
+  const netPay = getNum(['差引支給額', '口座1振込額', '振込支給額']);
+  const overtimePay = getNum(['残業手当', '時間外手当']) + getNum(['休日出勤手当', '休日手当']) + getNum(['深夜手当']);
+  const commuteNonTaxable = getNum(['通勤手当/非課税', '非課税通勤']);
+  const dcRaw = getNum(['確定拠出年金掛金', '確定拠出年金']);
+  const dcDeduction = Math.abs(dcRaw);
+
+  const healthIns = getNum(['健康保険料', '健康保険']);
+  const childSupportIns = getNum(['子ども・子育て支援金', '子ども・子育て支援']);
+  const pensionIns = getNum(['厚生年金保険料', '厚生年金']);
+  const employmentIns = getNum(['雇用保険料', '雇用保険']);
+  const careIns = getNum(['介護保険料', '介護保険']);
+  const socialInsurance = healthIns + childSupportIns + pensionIns + employmentIns + careIns;
+
+  const incomeTax = getNum(['所得税']);
+  const residentTax = getNum(['住民税']);
+  const companyHousingRent = getNum(['家賃', '社宅費', '寮費']);
+
+  const ytdGross = getNum(['年間総支給額']);
+  const ytdTaxable = getNum(['年間源泉対象額', '年間課税支給額']);
+  const ytdSocialInsurance = getNum(['年間社会保険料']);
+  const ytdIncomeTax = getNum(['年間所得税']);
+  const overtimeHours = getRaw(['法定外時間', '残業時間']);
+
+  return {
+    fileName: fallbackFileName,
+    year,
+    month,
+    monthKey,
+    payDate,
+    isBonus,
+    grossPay,
+    totalDeduction,
+    netPay,
+    baseNet: isBonus ? 0 : Math.max(0, netPay - overtimePay),
+    overtimeNet: isBonus ? 0 : overtimePay,
+    bonusNet: isBonus ? netPay : 0,
+    overtimePay,
+    overtimeHours,
+    commuteNonTaxable,
+    dcRaw,
+    dcDeduction,
+    healthIns,
+    childSupportIns,
+    pensionIns,
+    employmentIns,
+    careIns,
+    socialInsurance,
+    incomeTax,
+    residentTax,
+    companyHousingRent,
+    ytdGross,
+    ytdTaxable,
+    ytdSocialInsurance,
+    ytdIncomeTax
+  };
+};
+
+export const extractPayslipFromPdfFile = async (file) => {
+  const pdfjs = await loadPdfJs();
+  const buf = await file.arrayBuffer();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+  const page = await doc.getPage(1);
+  const content = await page.getTextContent();
+  return parsePayslipFromItems(content.items || [], file.name || '');
+};
+
+/**
+ * 2026年（令和8年分）給与所得の算出（給与所得控除 最低保障74万円対応）
+ */
+export const computeSalaryIncome2026 = (annualTaxableSalary) => {
+  const s = Math.max(0, Math.floor(Number(annualTaxableSalary) || 0));
+  if (s <= 740000) return 0;
+  if (s < 2200000) return Math.max(0, s - 740000);
+  if (s < 6600000) {
+    // Official NTA 4,000-yen bracket rounding for salary under 6.6M
+    const base = Math.floor(s / 4000) * 4000;
+    if (s <= 3600000) {
+      return Math.max(0, Math.floor(base * 0.7 - 80000));
+    }
+    return Math.max(0, Math.floor(base * 0.8 - 440000));
+  }
+  if (s <= 8500000) {
+    return Math.max(0, Math.floor(s * 0.9 - 1100000));
+  }
+  return Math.max(0, s - 1950000);
+};
+
+/**
+ * 2026年（令和8年分）所得税 基礎控除（合計所得金額別）
+ */
+const getIncomeTaxBasicDeduction2026 = (totalIncome) => {
+  if (totalIncome <= 4890000) return 1040000;
+  if (totalIncome <= 6550000) return 670000;
+  if (totalIncome <= 23500000) return 620000;
+  if (totalIncome <= 24000000) return 480000;
+  if (totalIncome <= 24500000) return 320000;
+  if (totalIncome <= 25000000) return 160000;
+  return 0;
+};
+
+const getMarginalIncomeTaxRate = (taxableIncome) => {
+  if (taxableIncome <= 0) return 0;
+  if (taxableIncome <= 1950000) return 0.05;
+  if (taxableIncome <= 3300000) return 0.10;
+  if (taxableIncome <= 6950000) return 0.20;
+  if (taxableIncome <= 9000000) return 0.23;
+  if (taxableIncome <= 18000000) return 0.33;
+  if (taxableIncome <= 40000000) return 0.40;
+  return 0.45;
+};
+
+/**
+ * 2026年（令和8年分）独身・会社員向け ふるさと納税 控除上限額（自己負担2,000円）算出
+ */
+export const computeFurusatoLimit2026 = ({
+  salaryRecords = [],
+  targetYear = new Date().getFullYear(),
+  furusatoConfig = {}
+}) => {
+  const extraBonus = Math.max(0, Number(furusatoConfig.estimatedAnnualBonus) || 0);
+  const otherDeductions = Math.max(0, Number(furusatoConfig.otherDeductions) || 0);
+  const donatedThisYear = Math.max(0, Number(furusatoConfig.donatedThisYear) || 0);
+
+  const yearRecords = (salaryRecords || []).filter((r) =>
+    String(r.monthKey || '').startsWith(`${targetYear}-`)
+  );
+
+  // Separate records that carry YTD cumulative payslip figures
+  const ytdRecords = yearRecords
+    .filter((r) => Number(r.ytdTaxable) > 0 || Number(r.ytdGross) > 0)
+    .map((r) => {
+      const m = Number(String(r.monthKey).split('-')[1]) || 0;
+      return { ...r, monthNum: m };
+    })
+    .filter((r) => r.monthNum >= 1 && r.monthNum <= 12)
+    .sort((a, b) => b.monthNum - a.monthNum);
+
+  let annualTaxableSalary = 0;
+  let annualSocialInsurance = 0;
+  let basisLabel = '給与明細PDF未登録';
+  let isProjected = true;
+  let hasPayslipData = false;
+  let hasDcInPayslip = yearRecords.some((r) => Number(r.dcDeduction) > 0);
+  let monthsCovered = 0;
+
+  if (ytdRecords.length > 0) {
+    hasPayslipData = true;
+    const latest = ytdRecords[0];
+    monthsCovered = latest.monthNum;
+    const ytdTax = Number(latest.ytdTaxable) || Number(latest.ytdGross) || 0;
+    const ytdSoc = Number(latest.ytdSocialInsurance) || 0;
+
+    if (latest.monthNum === 12) {
+      isProjected = false;
+      annualTaxableSalary = ytdTax + extraBonus;
+      annualSocialInsurance = ytdSoc + Math.round(extraBonus * 0.145);
+      basisLabel = `${targetYear}年12月累計（年間確定ベース）`;
+    } else {
+      isProjected = true;
+      annualTaxableSalary = Math.round(ytdTax * (12 / latest.monthNum)) + extraBonus;
+      annualSocialInsurance =
+        (ytdSoc > 0
+          ? Math.round(ytdSoc * (12 / latest.monthNum))
+          : Math.round(annualTaxableSalary * 0.145)) + Math.round(extraBonus * 0.145);
+      basisLabel = `${latest.monthNum}月分までの累計から12ヶ月換算`;
+    }
+  } else if (yearRecords.length > 0) {
+    // Fallback to monthly gross / net estimates if manual records exist without PDF YTD
+    const regularRecs = yearRecords.filter((r) => !r.isBonus);
+    const bonusRecs = yearRecords.filter((r) => r.isBonus);
+    if (regularRecs.length > 0) {
+      hasPayslipData = true;
+      monthsCovered = regularRecs.length;
+      const avgMonthlyGross =
+        regularRecs.reduce((s, r) => s + (Number(r.grossPay) || (Number(r.baseNet) + Number(r.overtimeNet)) * 1.28), 0) /
+        regularRecs.length;
+      const recordedBonusGross = bonusRecs.reduce((s, r) => s + (Number(r.grossPay) || Number(r.bonusNet) * 1.25), 0);
+      annualTaxableSalary = Math.round(avgMonthlyGross * 12 + recordedBonusGross + extraBonus);
+      const hasSoc = regularRecs.some((r) => Number(r.socialInsurance) > 0);
+      annualSocialInsurance = hasSoc
+        ? Math.round(
+            (regularRecs.reduce((s, r) => s + (Number(r.socialInsurance) || 0), 0) / regularRecs.length) * 12 +
+              (recordedBonusGross + extraBonus) * 0.145
+          )
+        : Math.round(annualTaxableSalary * 0.145);
+      isProjected = regularRecs.length < 12;
+      basisLabel = `${regularRecs.length}ヶ月分の記録から年換算`;
+    }
+  }
+
+  if (!hasPayslipData || annualTaxableSalary <= 0) {
+    return {
+      hasPayslipData: false,
+      isProjected: true,
+      monthsCovered: 0,
+      basisLabel,
+      annualTaxableSalary: 0,
+      salaryIncome: 0,
+      annualSocialInsurance: 0,
+      incomeTaxRatePct: 0,
+      residentIncomeLevy: 0,
+      theoreticalMax: 0,
+      safeLimit: 0,
+      donatedThisYear,
+      remainingSafeLimit: 0,
+      hasDcInPayslip
+    };
+  }
+
+  const salaryIncome = computeSalaryIncome2026(annualTaxableSalary);
+  const basicDedIncome = getIncomeTaxBasicDeduction2026(salaryIncome);
+  const basicDedResident = 430000; // 個人住民税の基礎控除は43万円
+
+  const taxableIncomeTax = Math.max(
+    0,
+    Math.floor((salaryIncome - basicDedIncome - annualSocialInsurance - otherDeductions) / 1000) * 1000
+  );
+  const incomeTaxRate = getMarginalIncomeTaxRate(taxableIncomeTax);
+
+  const taxableResidentTax = Math.max(
+    0,
+    Math.floor((salaryIncome - basicDedResident - annualSocialInsurance - otherDeductions) / 1000) * 1000
+  );
+  // 調整控除（独身・基礎控除差額 5万円 × 5% = 2,500円）
+  const adjustmentDeduction = taxableResidentTax > 0 ? 2500 : 0;
+  const residentIncomeLevy = Math.max(0, Math.round(taxableResidentTax * 0.10) - adjustmentDeduction);
+
+  const denominator = 0.90 - incomeTaxRate * 1.021;
+  const theoreticalMax =
+    residentIncomeLevy > 0 && denominator > 0
+      ? Math.floor((residentIncomeLevy * 0.20) / denominator) + 2000
+      : 0;
+
+  // Safe target with ¥2,000 cushion, rounded down to nearest ¥1,000
+  const safeLimit = theoreticalMax >= 4000 ? Math.floor((theoreticalMax - 2000) / 1000) * 1000 : 0;
+  const remainingSafeLimit = Math.max(0, safeLimit - donatedThisYear);
+
+  return {
+    hasPayslipData: true,
+    isProjected,
+    monthsCovered,
+    basisLabel,
+    annualTaxableSalary,
+    salaryIncome,
+    annualSocialInsurance,
+    incomeTaxRatePct: Math.round(incomeTaxRate * 100),
+    residentIncomeLevy,
+    theoreticalMax,
+    safeLimit,
+    donatedThisYear,
+    remainingSafeLimit,
+    hasDcInPayslip
+  };
+};
