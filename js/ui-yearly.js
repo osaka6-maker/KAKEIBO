@@ -363,8 +363,12 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
     const furusato = computeFurusatoLimit2026({
       salaryRecords: defense.salaryRecords || [],
       targetYear,
-      furusatoConfig: furusatoCfg
+      furusatoConfig: furusatoCfg,
+      fixedCosts: appData.fixedCosts || [],
+      allExpenses,
+      specialTransactions: appData.specialTransactions || []
     });
+    const autoDed = furusato.autoDed || { detectedItems: [], lifeInsIncomeTax: 0, lifeInsResidentTax: 0, idecoDeduction: 0 };
 
     return `
       <!-- Payslip PDF Quick Import Banner (Single or Full-Year Multi-PDF!) -->
@@ -416,7 +420,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
                   <div class="num text-sm font-semibold text-[#111827] mt-0.5">${formatCurrency(furusato.annualTaxableSalary)}</div>
                 </div>
                 <div>
-                  <div class="text-xs text-[#6B7280]">${furusato.isProjected ? '推定社保計' : '年間社保計'}</div>
+                  <div class="text-xs text-[#6B7280]">${furusato.isProjected ? '推定社保計' : furusato.socialInsEstimated ? '推計社保計' : '年間社保計'}</div>
                   <div class="num text-sm font-semibold text-[#111827] mt-0.5">${formatCurrency(furusato.annualSocialInsurance)}</div>
                 </div>
                 <div>
@@ -426,8 +430,32 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
               </div>
 
               ${
+                autoDed.detectedItems.length > 0
+                  ? `<div class="bg-[#F7F8FA] rounded-2xl p-3.5 space-y-1.5">
+                      <div class="text-xs font-semibold text-[#0A6C3B]">家計簿から自動抽出した控除（反映済）</div>
+                      ${autoDed.detectedItems
+                        .map(
+                          (item) => `
+                        <div class="flex items-center justify-between gap-2 text-xs text-[#374151]">
+                          <span class="truncate">${escapeHTML(item.name)}（${escapeHTML(item.detail)}）</span>
+                          <span class="num font-semibold shrink-0">${formatCurrency(item.annualPaid)}/年</span>
+                        </div>`
+                        )
+                        .join('')}
+                      ${
+                        autoDed.lifeInsIncomeTax > 0
+                          ? `<div class="pt-1 border-t border-[#E5E7EB] text-xs text-[#6B7280] num">
+                              生命保険料控除：所得税 -${formatCurrency(autoDed.lifeInsIncomeTax)} ／ 住民税 -${formatCurrency(autoDed.lifeInsResidentTax)}
+                            </div>`
+                          : ''
+                      }
+                    </div>`
+                  : ''
+              }
+
+              ${
                 furusato.hasDcInPayslip
-                  ? `<p class="text-xs text-[#6B7280] leading-relaxed">※ 給与明細の確定拠出年金掛金は「年間源泉対象額」に反映済のため二重入力は不要です。</p>`
+                  ? `<p class="text-xs text-[#6B7280] leading-relaxed">※ 賞与明細を一緒に読み込んで問題ありません（年間課税年収・社保に自動合算）。選択制DC掛金も反映済です。</p>`
                   : ''
               }
 

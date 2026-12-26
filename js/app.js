@@ -926,10 +926,14 @@ const renderModals = () => {
       else mergedPreview.push(rec);
     });
     const previewYear = items[0]?.year || yearlyState.year;
+    const summaryForPreview = getCurrentSummary();
     const previewFurusato = computeFurusatoLimit2026({
       salaryRecords: mergedPreview,
       targetYear: previewYear,
-      furusatoConfig: appData.v2Settings?.furusatoConfig || {}
+      furusatoConfig: appData.v2Settings?.furusatoConfig || {},
+      fixedCosts: appData.fixedCosts || [],
+      allExpenses: summaryForPreview.allExpenses || [],
+      specialTransactions: appData.specialTransactions || []
     });
 
     const rowsHTML = items

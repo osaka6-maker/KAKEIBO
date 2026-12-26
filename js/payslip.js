@@ -423,82 +423,302 @@ const getMarginalIncomeTaxRate = (taxableIncome) => {
 };
 
 /**
+ * 生命保険料控除（新制度・1区分）の正確な算出
+ * 所得税（上限40,000円）と住民税（上限28,000円）で計算式が異なる
+ */
+export const computeLifeInsuranceDeduction = (annualPaid) => {
+  const p = Math.max(0, Math.floor(Number(annualPaid) || 0));
+  if (p <= 0) return { incomeTax: 0, residentTax: 0 };
+
+  let incomeTax = 0;
+  if (p <= 20000) incomeTax = p;
+  else if (p <= 40000) incomeTax = Math.floor(p / 2) + 10000;
+  else if (p <= 80000) incomeTax = Math.floor(p / 4) + 20000;
+  else incomeTax = 40000;
+
+  let residentTax = 0;
+  if (p <= 12000) residentTax = p;
+  else if (p <= 32000) residentTax = Math.floor(p / 2) + 6000;
+  else if (p <= 56000) residentTax = Math.floor(p / 4) + 14000;
+  else residentTax = 28000;
+
+  return { incomeTax, residentTax };
+};
+
+const LIFE_INS_KEYWORDS = [
+  '富国生命', '富国', 'フコク生命', 'フコクセイメイ', 'フコク',
+  '日本生命', '明治安田', '第一生命', '住友生命', 'かんぽ生命',
+  'アフラック', 'AFLAC', 'メットライフ', 'METLIFE', 'ソニー生命',
+  'オリックス生命', 'アクサ生命', 'プルデンシャル', 'ライフネット',
+  '県民共済', '都民共済', '府民共済', 'コープ共済', '全労済', 'こくみん共済',
+  '生命保険', '医療保険', 'がん保険', '個人年金'
+];
+
+const EXCLUDE_INS_KEYWORDS = ['自動車保険', '車両保険', '自賠責', '火災保険', '自転車保険', 'ペット保険', '社会保険', '健康保険', '雇用保険', '厚生年金'];
+
+const IDECO_KEYWORDS = ['IDECO', 'イデコ', '個人型確定拠出', '国民年金基金'];
+
+const isLifeInsuranceName = (text) => {
+  const norm = normalizeStr(text).toUpperCase();
+  if (!norm) return false;
+  if (EXCLUDE_INS_KEYWORDS.some((ex) => norm.includes(ex.toUpperCase()))) return false;
+  return LIFE_INS_KEYWORDS.some((kw) => norm.includes(kw.toUpperCase()));
+};
+
+const isIdecoName = (text) => {
+  const norm = normalizeStr(text).toUpperCase();
+  if (!norm) return false;
+  return IDECO_KEYWORDS.some((kw) => norm.includes(kw.toUpperCase()));
+};
+
+/**
+ * 固定費・明細・特別収支から生命保険料（富国生命など）やiDeCoを自動抽出して控除額を算出
+ */
+export const extractAutoTaxDeductions = ({
+  fixedCosts = [],
+  allExpenses = [],
+  specialTransactions = [],
+  targetYear = new Date().getFullYear()
+}) => {
+  const detectedItems = [];
+  const coveredFixedNames = new Set();
+  let totalLifePaid = 0;
+  let totalIdecoPaid = 0;
+
+  // 1. 毎月の固定費から抽出（月額 × 12ヶ月）
+  (fixedCosts || []).forEach((fc) => {
+    if (!fc || !fc.name) return;
+    const amt = Number(fc.amount) || 0;
+    if (amt <= 0) return;
+    if (isLifeInsuranceName(fc.name)) {
+      const annual = amt * 12;
+      totalLifePaid += annual;
+      coveredFixedNames.add(normalizeStr(fc.name).toUpperCase());
+      detectedItems.push({
+        type: 'life_insurance',
+        name: fc.name,
+        annualPaid: annual,
+        detail: `固定費 ${amt.toLocaleString('ja-JP')}円 × 12ヶ月`
+      });
+    } else if (isIdecoName(fc.name)) {
+      const annual = amt * 12;
+      totalIdecoPaid += annual;
+      coveredFixedNames.add(normalizeStr(fc.name).toUpperCase());
+      detectedItems.push({
+        type: 'ideco',
+        name: fc.name,
+        annualPaid: annual,
+        detail: `固定費 ${amt.toLocaleString('ja-JP')}円 × 12ヶ月`
+      });
+    }
+  });
+
+  // 2. 対象年の明細（固定費自動計上以外）から保険・iDeCoの支払いを抽出
+  const expByName = new Map();
+  (allExpenses || []).forEach((e) => {
+    if (!e || e.is_deleted || e.type === 'income' || e.isAutoAdded || !e.date) return;
+    if (!String(e.date).startsWith(`${targetYear}-`)) return;
+    const rawName = String(e.merchant || e.memo || e.name || '').replace(/\s*\(VISA自動\)\s*/g, '').trim();
+    if (!rawName) return;
+    const norm = normalizeStr(rawName).toUpperCase();
+    // Skip if already counted via fixedCosts
+    let alreadyCovered = false;
+    coveredFixedNames.forEach((fn) => {
+      if (norm.includes(fn) || fn.includes(norm)) alreadyCovered = true;
+    });
+    if (alreadyCovered) return;
+
+    const isLife = isLifeInsuranceName(rawName);
+    const isIdeco = !isLife && isIdecoName(rawName);
+    if (!isLife && !isIdeco) return;
+
+    const key = `${isLife ? 'life' : 'ideco'}:${norm}`;
+    const prev = expByName.get(key) || { type: isLife ? 'life_insurance' : 'ideco', name: rawName, sum: 0, months: new Set() };
+    prev.sum += Number(e.amount) || 0;
+    prev.months.add(String(e.date).slice(0, 7));
+    expByName.set(key, prev);
+  });
+
+  expByName.forEach((entry) => {
+    const mCount = entry.months.size;
+    // Monthly recurring payments detected across 2..11 months -> annualize cleanly
+    const annual = mCount >= 2 && mCount < 12 ? Math.round((entry.sum / mCount) * 12) : entry.sum;
+    if (entry.type === 'life_insurance') totalLifePaid += annual;
+    else totalIdecoPaid += annual;
+    detectedItems.push({
+      type: entry.type,
+      name: entry.name,
+      annualPaid: annual,
+      detail: mCount >= 2 && mCount < 12 ? `明細${mCount}ヶ月分から年換算` : `明細実績（${mCount}回）`
+    });
+  });
+
+  // 3. 特別収支（年払い保険料など）
+  (specialTransactions || []).forEach((st) => {
+    if (!st || st.type === 'income' || Number(st.year) !== Number(targetYear)) return;
+    const amt = Number(st.amount) || 0;
+    if (amt <= 0) return;
+    const label = `${st.name || ''} ${st.memo || ''}`.trim();
+    if (isLifeInsuranceName(label)) {
+      totalLifePaid += amt;
+      detectedItems.push({
+        type: 'life_insurance',
+        name: st.name || '生命保険',
+        annualPaid: amt,
+        detail: `${st.month}月 特別支出`
+      });
+    }
+  });
+
+  const lifeDed = computeLifeInsuranceDeduction(totalLifePaid);
+
+  return {
+    detectedItems,
+    totalLifePaid,
+    lifeInsIncomeTax: lifeDed.incomeTax,
+    lifeInsResidentTax: lifeDed.residentTax,
+    idecoDeduction: totalIdecoPaid,
+    totalAutoIncomeTax: lifeDed.incomeTax + totalIdecoPaid,
+    totalAutoResidentTax: lifeDed.residentTax + totalIdecoPaid
+  };
+};
+
+/**
  * 2026年（令和8年分）独身・会社員向け ふるさと納税 控除上限額（自己負担2,000円）算出
+ * - 給与明細＋賞与明細が混在していても、年間累計（最大値）と各月・賞与の社保合計から正確に集計
+ * - 固定費・明細から富国生命などの生命保険料控除を自動抽出して反映
  */
 export const computeFurusatoLimit2026 = ({
   salaryRecords = [],
   targetYear = new Date().getFullYear(),
-  furusatoConfig = {}
+  furusatoConfig = {},
+  fixedCosts = [],
+  allExpenses = [],
+  specialTransactions = []
 }) => {
   const extraBonus = Math.max(0, Number(furusatoConfig.estimatedAnnualBonus) || 0);
-  const otherDeductions = Math.max(0, Number(furusatoConfig.otherDeductions) || 0);
+  const manualOtherDeductions = Math.max(0, Number(furusatoConfig.otherDeductions) || 0);
   const donatedThisYear = Math.max(0, Number(furusatoConfig.donatedThisYear) || 0);
+
+  const autoDed = extractAutoTaxDeductions({
+    fixedCosts,
+    allExpenses,
+    specialTransactions,
+    targetYear
+  });
 
   const yearRecords = (salaryRecords || []).filter((r) =>
     String(r.monthKey || '').startsWith(`${targetYear}-`)
   );
 
-  // Separate records that carry YTD cumulative payslip figures
-  const ytdRecords = yearRecords
-    .filter((r) => Number(r.ytdTaxable) > 0 || Number(r.ytdGross) > 0)
-    .map((r) => {
-      const m = Number(String(r.monthKey).split('-')[1]) || 0;
-      return { ...r, monthNum: m };
-    })
-    .filter((r) => r.monthNum >= 1 && r.monthNum <= 12)
-    .sort((a, b) => b.monthNum - a.monthNum);
+  // Extract month number & separate regular vs bonus records cleanly
+  const enriched = yearRecords.map((r) => ({
+    ...r,
+    monthNum: Number(String(r.monthKey || '').split('-')[1]) || 0
+  }));
+
+  const regularRecs = enriched.filter((r) => !r.isBonus);
+  const bonusRecs = enriched.filter((r) => r.isBonus);
+
+  const ytdTaxableCandidates = enriched.filter((r) => Number(r.ytdTaxable) > 0 || Number(r.ytdGross) > 0);
+  const ytdSocCandidates = enriched.filter((r) => Number(r.ytdSocialInsurance) > 0);
+
+  // Sum of individual payslip social insurance across all uploaded salary + bonus PDFs
+  const sumIndivSocialIns = enriched.reduce((s, r) => s + (Number(r.socialInsurance) || 0), 0);
+  // Sum of individual taxable gross across uploaded salary + bonus PDFs
+  const sumIndivGross = enriched.reduce(
+    (s, r) => s + Math.max(0, (Number(r.grossPay) || 0) - (Number(r.commuteNonTaxable) || 0)),
+    0
+  );
 
   let annualTaxableSalary = 0;
   let annualSocialInsurance = 0;
+  let socialInsEstimated = false;
   let basisLabel = '給与明細PDF未登録';
   let isProjected = true;
   let hasPayslipData = false;
-  let hasDcInPayslip = yearRecords.some((r) => Number(r.dcDeduction) > 0);
+  let hasDcInPayslip = enriched.some((r) => Number(r.dcDeduction) > 0);
   let monthsCovered = 0;
 
-  if (ytdRecords.length > 0) {
+  if (ytdTaxableCandidates.length > 0) {
     hasPayslipData = true;
-    const latest = ytdRecords[0];
-    monthsCovered = latest.monthNum;
-    const ytdTax = Number(latest.ytdTaxable) || Number(latest.ytdGross) || 0;
-    const ytdSoc = Number(latest.ytdSocialInsurance) || 0;
+    // YTD cumulative monotonically increases -> pick the maximum YTD taxable across all records (immune to bonus/salary order!)
+    const maxYtdTaxRec = ytdTaxableCandidates
+      .slice()
+      .sort((a, b) => (Number(b.ytdTaxable) || Number(b.ytdGross)) - (Number(a.ytdTaxable) || Number(a.ytdGross)))[0];
+    const maxYtdTaxVal = Number(maxYtdTaxRec.ytdTaxable) || Number(maxYtdTaxRec.ytdGross) || 0;
+    const maxMonthNum = Math.max(...enriched.map((r) => r.monthNum), 1);
+    monthsCovered = maxMonthNum;
 
-    if (latest.monthNum === 12) {
+    // Pick maximum YTD social insurance across ALL records (so a bonus PDF missing YTD social ins never zeroes it out!)
+    const maxYtdSocRec = ytdSocCandidates
+      .slice()
+      .sort((a, b) => (Number(b.ytdSocialInsurance) || 0) - (Number(a.ytdSocialInsurance) || 0))[0];
+    const maxYtdSocVal = maxYtdSocRec ? Number(maxYtdSocRec.ytdSocialInsurance) || 0 : 0;
+    const maxYtdSocMonth = maxYtdSocRec ? maxYtdSocRec.monthNum : 0;
+
+    // Check if bonus payslips exist whose gross wasn't already inside maxYtdTaxVal (if maxYtdTaxRec is regular & sumIndivGross > maxYtdTaxVal)
+    const effectiveYtdTax = Math.max(maxYtdTaxVal, sumIndivGross);
+
+    if (maxMonthNum === 12) {
       isProjected = false;
-      annualTaxableSalary = ytdTax + extraBonus;
-      annualSocialInsurance = ytdSoc + Math.round(extraBonus * 0.145);
-      basisLabel = `${targetYear}年12月累計（年間確定ベース）`;
+      annualTaxableSalary = effectiveYtdTax + extraBonus;
+      // If Dec bonus had ytdSocialInsurance=0, maxYtdSocVal grabs Dec regular salary's YTD, and sumIndivSocialIns adds all bonuses too!
+      const bestFullYearSoc = Math.max(maxYtdSocVal, sumIndivSocialIns);
+      if (bestFullYearSoc > 0) {
+        // If maxYtdSocRec was e.g. 11月 or 12月 regular without Dec bonus social ins, check if bonus social ins needs adding
+        const decBonusSoc = bonusRecs
+          .filter((b) => b.monthNum >= maxYtdSocMonth && Number(b.ytdSocialInsurance) === 0)
+          .reduce((s, b) => s + (Number(b.socialInsurance) || 0), 0);
+        const adjustedYtdSoc = maxYtdSocVal > 0 ? maxYtdSocVal + decBonusSoc : 0;
+        annualSocialInsurance = Math.max(bestFullYearSoc, adjustedYtdSoc) + Math.round(extraBonus * 0.145);
+      } else {
+        annualSocialInsurance = Math.round(annualTaxableSalary * 0.145);
+        socialInsEstimated = true;
+      }
+      basisLabel = bonusRecs.length > 0
+        ? `${targetYear}年12月累計＋賞与${bonusRecs.length}回（年間確定）`
+        : `${targetYear}年12月累計（年間確定）`;
     } else {
       isProjected = true;
-      annualTaxableSalary = Math.round(ytdTax * (12 / latest.monthNum)) + extraBonus;
-      annualSocialInsurance =
-        (ytdSoc > 0
-          ? Math.round(ytdSoc * (12 / latest.monthNum))
-          : Math.round(annualTaxableSalary * 0.145)) + Math.round(extraBonus * 0.145);
-      basisLabel = `${latest.monthNum}月分までの累計から12ヶ月換算`;
+      annualTaxableSalary = Math.round(maxYtdTaxVal * (12 / maxMonthNum)) + extraBonus;
+      if (maxYtdSocVal > 0 && maxYtdSocMonth > 0) {
+        annualSocialInsurance = Math.round(maxYtdSocVal * (12 / maxYtdSocMonth)) + Math.round(extraBonus * 0.145);
+      } else if (sumIndivSocialIns > 0 && regularRecs.length > 0) {
+        annualSocialInsurance = Math.round((sumIndivSocialIns / regularRecs.length) * 12) + Math.round(extraBonus * 0.145);
+      } else {
+        annualSocialInsurance = Math.round(annualTaxableSalary * 0.145);
+        socialInsEstimated = true;
+      }
+      basisLabel = `${maxMonthNum}月分までの累計から12ヶ月換算`;
     }
-  } else if (yearRecords.length > 0) {
-    // Fallback to monthly gross / net estimates if manual records exist without PDF YTD
-    const regularRecs = yearRecords.filter((r) => !r.isBonus);
-    const bonusRecs = yearRecords.filter((r) => r.isBonus);
-    if (regularRecs.length > 0) {
-      hasPayslipData = true;
-      monthsCovered = regularRecs.length;
-      const avgMonthlyGross =
-        regularRecs.reduce((s, r) => s + (Number(r.grossPay) || (Number(r.baseNet) + Number(r.overtimeNet)) * 1.28), 0) /
-        regularRecs.length;
-      const recordedBonusGross = bonusRecs.reduce((s, r) => s + (Number(r.grossPay) || Number(r.bonusNet) * 1.25), 0);
-      annualTaxableSalary = Math.round(avgMonthlyGross * 12 + recordedBonusGross + extraBonus);
-      const hasSoc = regularRecs.some((r) => Number(r.socialInsurance) > 0);
-      annualSocialInsurance = hasSoc
-        ? Math.round(
-            (regularRecs.reduce((s, r) => s + (Number(r.socialInsurance) || 0), 0) / regularRecs.length) * 12 +
-              (recordedBonusGross + extraBonus) * 0.145
-          )
-        : Math.round(annualTaxableSalary * 0.145);
-      isProjected = regularRecs.length < 12;
-      basisLabel = `${regularRecs.length}ヶ月分の記録から年換算`;
+  } else if (regularRecs.length > 0 || bonusRecs.length > 0) {
+    hasPayslipData = true;
+    const regCount = regularRecs.length;
+    monthsCovered = regCount;
+    const avgMonthlyGross =
+      regCount > 0
+        ? regularRecs.reduce(
+            (s, r) => s + (Number(r.grossPay) || (Number(r.baseNet) + Number(r.overtimeNet)) * 1.28),
+            0
+          ) / regCount
+        : 0;
+    const recordedBonusGross = bonusRecs.reduce(
+      (s, r) => s + (Number(r.grossPay) || Number(r.bonusNet) * 1.25),
+      0
+    );
+    annualTaxableSalary = Math.round(avgMonthlyGross * 12 + recordedBonusGross + extraBonus);
+
+    if (sumIndivSocialIns > 0 && regCount > 0) {
+      const regSoc = regularRecs.reduce((s, r) => s + (Number(r.socialInsurance) || 0), 0);
+      const bonusSoc = bonusRecs.reduce((s, r) => s + (Number(r.socialInsurance) || 0), 0);
+      annualSocialInsurance = Math.round((regSoc / regCount) * 12 + bonusSoc + extraBonus * 0.145);
+    } else {
+      annualSocialInsurance = Math.round(annualTaxableSalary * 0.145);
+      socialInsEstimated = true;
     }
+    isProjected = regCount < 12;
+    basisLabel = `${regCount}ヶ月分${bonusRecs.length ? `＋賞与${bonusRecs.length}回` : ''}から算出`;
   }
 
   if (!hasPayslipData || annualTaxableSalary <= 0) {
@@ -510,31 +730,31 @@ export const computeFurusatoLimit2026 = ({
       annualTaxableSalary: 0,
       salaryIncome: 0,
       annualSocialInsurance: 0,
+      socialInsEstimated: false,
       incomeTaxRatePct: 0,
       residentIncomeLevy: 0,
       theoreticalMax: 0,
       safeLimit: 0,
       donatedThisYear,
       remainingSafeLimit: 0,
-      hasDcInPayslip
+      hasDcInPayslip,
+      autoDed
     };
   }
 
   const salaryIncome = computeSalaryIncome2026(annualTaxableSalary);
   const basicDedIncome = getIncomeTaxBasicDeduction2026(salaryIncome);
-  const basicDedResident = 430000; // 個人住民税の基礎控除は43万円
+  const basicDedResident = 430000;
 
-  const taxableIncomeTax = Math.max(
-    0,
-    Math.floor((salaryIncome - basicDedIncome - annualSocialInsurance - otherDeductions) / 1000) * 1000
-  );
+  const totalDedIncomeTax =
+    basicDedIncome + annualSocialInsurance + autoDed.totalAutoIncomeTax + manualOtherDeductions;
+  const totalDedResidentTax =
+    basicDedResident + annualSocialInsurance + autoDed.totalAutoResidentTax + manualOtherDeductions;
+
+  const taxableIncomeTax = Math.max(0, Math.floor((salaryIncome - totalDedIncomeTax) / 1000) * 1000);
   const incomeTaxRate = getMarginalIncomeTaxRate(taxableIncomeTax);
 
-  const taxableResidentTax = Math.max(
-    0,
-    Math.floor((salaryIncome - basicDedResident - annualSocialInsurance - otherDeductions) / 1000) * 1000
-  );
-  // 調整控除（独身・基礎控除差額 5万円 × 5% = 2,500円）
+  const taxableResidentTax = Math.max(0, Math.floor((salaryIncome - totalDedResidentTax) / 1000) * 1000);
   const adjustmentDeduction = taxableResidentTax > 0 ? 2500 : 0;
   const residentIncomeLevy = Math.max(0, Math.round(taxableResidentTax * 0.10) - adjustmentDeduction);
 
@@ -544,7 +764,6 @@ export const computeFurusatoLimit2026 = ({
       ? Math.floor((residentIncomeLevy * 0.20) / denominator) + 2000
       : 0;
 
-  // Safe target with ¥2,000 cushion, rounded down to nearest ¥1,000
   const safeLimit = theoreticalMax >= 4000 ? Math.floor((theoreticalMax - 2000) / 1000) * 1000 : 0;
   const remainingSafeLimit = Math.max(0, safeLimit - donatedThisYear);
 
@@ -556,12 +775,14 @@ export const computeFurusatoLimit2026 = ({
     annualTaxableSalary,
     salaryIncome,
     annualSocialInsurance,
+    socialInsEstimated,
     incomeTaxRatePct: Math.round(incomeTaxRate * 100),
     residentIncomeLevy,
     theoreticalMax,
     safeLimit,
     donatedThisYear,
     remainingSafeLimit,
-    hasDcInPayslip
+    hasDcInPayslip,
+    autoDed
   };
 };
