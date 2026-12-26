@@ -2,6 +2,7 @@ import {
   escapeHTML,
   formatCurrency,
   formatDateJapanese,
+  getCategoryStyle,
   getCycle,
   parseLocalDate
 } from './cycle.js';
@@ -98,13 +99,17 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
                   exp.type === 'fixed'
                     ? exp.name || getCategoryName(exp.categoryId)
                     : getCategoryName(exp.categoryId);
+                const style = getCategoryStyle(exp.categoryId, catName, exp.type);
                 const label = cleanTitle(exp.memo || exp.merchant) || catName;
+                const catBadgeHTML = style.isUnassigned
+                  ? `<span class="text-xs text-slate-400">${escapeHTML(catName)}</span>`
+                  : `<span class="inline-block text-xs font-bold px-2 py-0.5 rounded-md border ${style.pill}">${escapeHTML(catName)}</span>`;
 
                 return `
-                  <button type="button" class="edit-exp-btn w-full text-left px-4 py-2.5 hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-between gap-3" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
+                  <button type="button" class="edit-exp-btn w-full text-left px-3.5 py-2.5 hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-between gap-3" style="border-left: 4px solid ${style.bar}" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
                     <div class="min-w-0 flex-1">
                       <div class="text-sm font-bold text-slate-900 truncate">${escapeHTML(label)}</div>
-                      <div class="text-xs text-slate-400 truncate">${escapeHTML(catName)}</div>
+                      <div class="mt-0.5">${catBadgeHTML}</div>
                     </div>
                     <span class="num text-[15px] font-bold shrink-0 ${isIncome ? 'text-blue-700' : 'text-slate-900'}">
                       ${isIncome ? '+' : '-'}${formatCurrency(exp.amount)}
@@ -149,13 +154,18 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
                   <div class="flex items-center"><span class="num">${formatCurrency(totalVariable)}</span>${getDiffHTML(totalVariable, prevTotalVariable)}</div>
                 </div>
                 ${sortedVariable
-                  .map(
-                    (cat) => `
+                  .map((cat) => {
+                    const cName = getCategoryName(cat.id);
+                    const cStyle = getCategoryStyle(cat.id, cName, 'variable');
+                    return `
                   <div class="flex justify-between items-center text-sm py-0.5">
-                    <span class="text-slate-700">${getCategoryName(cat.id)}</span>
+                    <span class="flex items-center gap-2 text-slate-700">
+                      ${cStyle.isUnassigned ? `<span class="w-2.5 h-2.5 rounded-full border border-slate-300 inline-block shrink-0"></span>` : `<span class="w-2.5 h-2.5 rounded-full inline-block shrink-0" style="background:${cStyle.bar}"></span>`}
+                      <span>${cName}</span>
+                    </span>
                     <div class="flex items-center"><span class="num font-bold text-slate-900">${formatCurrency(cat.amount)}</span>${getDiffHTML(cat.amount, prevCategoryTotals[cat.id] || 0)}</div>
-                  </div>`
-                  )
+                  </div>`;
+                  })
                   .join('')}
                 ${totalFixed > 0 ? `<div class="pt-1.5 mt-1 border-t border-slate-100 flex justify-between text-xs text-slate-500"><span>固定費 計</span><span class="num">${formatCurrency(totalFixed)}</span></div>` : ''}
                 ${totalIncome > 0 ? `<div class="flex justify-between text-xs text-blue-700 font-bold"><span>臨時収入 計</span><span class="num">+${formatCurrency(totalIncome)}</span></div>` : ''}

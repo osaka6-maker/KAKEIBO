@@ -73,17 +73,16 @@ input, select, textarea {
   background: linear-gradient(150deg, #7f1d1d 0%, #991b1b 60%, #b91c1c 100%);
 }
 
-/* Gentle mascot animations (breathing bounce, arm wave, natural blink) */
-@keyframes mascotBob {
-  0%, 100% { transform: translateY(0px) scaleY(1); }
-  50% { transform: translateY(-2.5px) scaleY(1.015); }
+/* Gentle squishy mochi animations */
+@keyframes mascotSquish {
+  0%, 100% { transform: translateY(0px) scale(1, 1); }
+  45% { transform: translateY(-2.5px) scale(0.975, 1.03); }
+  75% { transform: translateY(0.5px) scale(1.025, 0.975); }
 }
 
-@keyframes mascotWave {
+@keyframes mascotPawWiggle {
   0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(-14deg); }
-  55% { transform: rotate(10deg); }
-  80% { transform: rotate(-6deg); }
+  50% { transform: rotate(7deg); }
 }
 
 @keyframes mascotBlink {
@@ -92,18 +91,27 @@ input, select, textarea {
 }
 
 .mascot-body {
-  transform-origin: 50px 108px;
-  animation: mascotBob 2.8s ease-in-out infinite;
+  transform-origin: 50px 96px;
+  animation: mascotSquish 3s ease-in-out infinite;
 }
 
-.mascot-arm-right {
-  transform-origin: 73px 76px;
-  animation: mascotWave 2.4s ease-in-out infinite;
+.mascot-paw-right {
+  transform-origin: 73px 74px;
+  animation: mascotPawWiggle 2.6s ease-in-out infinite;
 }
 
 .mascot-eyes {
-  transform-origin: 50px 48px;
+  transform-origin: 50px 57px;
   animation: mascotBlink 4.6s ease-in-out infinite;
+}
+
+/* Rising bottom-edge half-circle Quick-Record button */
+.nav-dome-btn {
+  width: 78px;
+  height: 54px;
+  border-radius: 9999px 9999px 0 0;
+  margin-top: -16px;
+  box-shadow: 0 -4px 16px rgba(11, 110, 79, 0.28);
 }
 
 @keyframes pulseRing {

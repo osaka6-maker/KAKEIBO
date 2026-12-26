@@ -45,7 +45,7 @@ import {
   readCsvFileAutoEncoding
 } from './export.js';
 import { renderHomeHTML } from './ui-home.js';
-import { renderAiTabHTML } from './ui-ai.js';
+import { renderCalendarHTML } from './ui-calendar.js';
 import { renderHistoryHTML } from './ui-history.js';
 import { renderYearlyHTML } from './ui-yearly.js';
 import { renderTodoHTML } from './ui-todo.js';
@@ -79,8 +79,9 @@ let calendarEvents = [];
 let savedResistances = [];
 let hasAutoPromptedVisaReview = false;
 
-let activeTab = window.location.hash === '#ai' ? 'ai' : 'home';
+let activeTab = window.location.hash === '#calendar' ? 'calendar' : 'home';
 let viewCycleDate = new Date();
+let selectedCalendarDate = formatDate(new Date());
 let includeFixedCostsInChart = false;
 let showMoMDiff = true;
 let isSyncing = false;
@@ -370,20 +371,20 @@ const renderHeaderHTML = (summary) => {
 const renderNavHTML = () => {
   const items = [
     { id: 'home', label: 'ホーム', icon: 'home' },
-    { id: 'history', label: '明細', icon: 'list' },
+    { id: 'calendar', label: 'カレンダー', icon: 'calendar-days' },
     { id: 'quick_add', label: '記録', icon: 'plus', isAction: true },
-    { id: 'ai', label: 'もっち', icon: 'message-circle' },
+    { id: 'history', label: '明細', icon: 'list' },
     { id: 'yearly', label: '分析', icon: 'trending-up' }
   ];
   return items
     .map((item) => {
       if (item.isAction) {
         return `
-          <button type="button" id="nav-quick-add-btn" class="flex flex-col items-center justify-center w-1/5 py-1" aria-label="収支を記録">
-            <span class="w-10 h-10 rounded-full bg-[#0b6e4f] hover:bg-[#07503a] text-white flex items-center justify-center shadow-sm">
-              <i data-lucide="plus" class="w-5 h-5"></i>
-            </span>
-          </button>`;
+          <div class="w-1/5 flex items-end justify-center relative -mb-2">
+            <button type="button" id="nav-quick-add-btn" class="nav-dome-btn bg-[#0b6e4f] hover:bg-[#07503a] active:scale-95 text-white flex items-center justify-center transition-transform" aria-label="収支を記録">
+              <i data-lucide="plus" class="w-7 h-7 stroke-[2.7]"></i>
+            </button>
+          </div>`;
       }
       const isActive = activeTab === item.id;
       return `
@@ -823,26 +824,26 @@ const updateView = () => {
 
   document.getElementById('header').innerHTML = renderHeaderHTML(summary);
 
-  ['home', 'ai', 'history', 'yearly', 'todo', 'settings'].forEach((tab) => {
+  ['home', 'calendar', 'history', 'yearly', 'todo', 'settings'].forEach((tab) => {
     document.getElementById(`tab-${tab}`)?.classList.add('hidden');
   });
-
-  const fab = document.getElementById('fab-quick-add');
-  if (fab) {
-    if (activeTab === 'home' || activeTab === 'history') fab.classList.remove('hidden');
-    else fab.classList.add('hidden');
-  }
 
   const activeEl = document.getElementById(`tab-${activeTab}`);
   if (activeEl) {
     activeEl.classList.remove('hidden');
     if (activeTab === 'home') {
-      activeEl.innerHTML = renderHomeHTML({ summary, pendingReviewCount: pending.length });
-    } else if (activeTab === 'ai') {
-      activeEl.innerHTML = renderAiTabHTML({
+      activeEl.innerHTML = renderHomeHTML({
         summary,
+        pendingReviewCount: pending.length,
         aiState,
         gasConfigured: Boolean(getGasWebAppUrl(appData))
+      });
+    } else if (activeTab === 'calendar') {
+      activeEl.innerHTML = renderCalendarHTML({
+        summary,
+        calendarEvents,
+        selectedDate: selectedCalendarDate,
+        getCategoryName
       });
     } else if (activeTab === 'history') {
       activeEl.innerHTML = renderHistoryHTML({ appData, summary, showMoMDiff, getCategoryName });
@@ -943,7 +944,34 @@ document.body.addEventListener('click', async (e) => {
   const navBtn = e.target.closest('.nav-btn');
   if (navBtn) { activeTab = navBtn.dataset.tab; updateView(); return; }
 
-  if (e.target.closest('#jump-to-ai-btn') || e.target.closest('.jump-ai-inline')) { activeTab = 'ai'; updateView(); return; }
+  // Calendar Day Selection & Quick-Add for Specific Day
+  const calDayBtn = e.target.closest('.cal-day-btn');
+  if (calDayBtn) {
+    selectedCalendarDate = calDayBtn.dataset.date;
+    updateView();
+    return;
+  }
+  const calAddBtn = e.target.closest('.cal-add-for-day-btn');
+  if (calAddBtn) {
+    quickAddState.isOpen = true;
+    quickAddState.date = calAddBtn.dataset.date || formatDate(new Date());
+    quickAddState.categoryId = null;
+    quickAddState.isSmallTreat = false;
+    renderModals();
+    setTimeout(() => document.getElementById('qa-amount')?.focus(), 80);
+    return;
+  }
+
+  if (e.target.closest('#ai-close-result-btn')) {
+    aiState.result = null;
+    aiState.question = '';
+    aiState.photoTag = '';
+    aiState.imagePreviewUrl = '';
+    aiState.imageBase64 = '';
+    aiState.errorMsg = '';
+    updateView();
+    return;
+  }
 
   // Budget Mode Explanation Bottom Sheet
   if (e.target.closest('#open-budget-mode-sheet-btn')) {
@@ -1699,6 +1727,13 @@ document.body.addEventListener('change', async (e) => {
   }
 
   if (e.target.id === 'toggle-fixed-chart') { includeFixedCostsInChart = e.target.checked; updateView(); return; }
+
+  if (e.target.id === 'toggle-use-reserves') {
+    appData.v2Settings.useReserves = e.target.checked;
+    await saveData();
+    updateView();
+    return;
+  }
 
   if (e.target.id === 'toggle-mom-diff') {
     showMoMDiff = e.target.checked;

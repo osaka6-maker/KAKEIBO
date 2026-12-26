@@ -70,23 +70,35 @@ export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyn
       </div>
     </section>
 
-    <!-- 3. Monthly Reserves -->
-    <section class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-      <header class="pb-2 border-b border-slate-100">
-        <h3 class="text-base font-bold text-slate-900">毎月の確保枠（日付未定の必須費）</h3>
-        <p class="text-xs text-slate-500 mt-0.5">ガソリン・散髪・電気・ガスなどの月額目安を管理します</p>
-      </header>
-      <div>${reservesHTML}</div>
-      <form id="add-reserve-form" class="pt-3 border-t border-slate-100 space-y-2.5">
-        <div class="text-xs font-bold text-slate-600">確保枠を追加</div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <input type="text" id="new-reserve-name" placeholder="項目名（例：水道代）" class="p-3 text-sm border border-slate-300 rounded-xl bg-slate-50" required />
-          <input type="number" id="new-reserve-budget" placeholder="月額目安" class="num p-3 text-sm font-bold border border-slate-300 rounded-xl bg-slate-50" required />
+    <!-- 3. Monthly Reserves (Opt-in Only) -->
+    <details class="group bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+      <summary class="flex items-center justify-between cursor-pointer">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">毎月の確保枠（オプション）</h3>
+          <p class="text-xs text-slate-500 mt-0.5">${appData.v2Settings?.useReserves ? '残高計算に反映中' : '現在はオフ（残高から差し引きません）'}</p>
         </div>
-        <input type="text" id="new-reserve-keywords" placeholder="自動照合ワード（例：水道、上下水道）" class="w-full p-3 text-sm border border-slate-300 rounded-xl bg-slate-50" />
-        <button type="submit" class="w-full bg-slate-900 text-white py-3 rounded-xl text-sm font-bold">確保枠を追加</button>
-      </form>
-    </section>
+        <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180"></i>
+      </summary>
+      <div class="mt-3 pt-3 border-t border-slate-100 space-y-3">
+        <div class="flex items-center justify-between py-1">
+          <span class="text-sm font-bold text-slate-800">確保枠を残高から差し引く</span>
+          <label class="relative inline-flex items-center cursor-pointer">
+            <input type="checkbox" id="toggle-use-reserves" class="sr-only peer" ${appData.v2Settings?.useReserves ? 'checked' : ''}>
+            <div class="w-11 h-6 bg-slate-200 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0b6e4f]"></div>
+          </label>
+        </div>
+        <div>${reservesHTML}</div>
+        <form id="add-reserve-form" class="pt-3 border-t border-slate-100 space-y-2.5">
+          <div class="text-xs font-bold text-slate-600">確保枠を追加</div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <input type="text" id="new-reserve-name" placeholder="項目名（例：水道代）" class="p-3 text-sm border border-slate-300 rounded-xl bg-slate-50" required />
+            <input type="number" id="new-reserve-budget" placeholder="月額目安" class="num p-3 text-sm font-bold border border-slate-300 rounded-xl bg-slate-50" required />
+          </div>
+          <input type="text" id="new-reserve-keywords" placeholder="自動照合ワード（例：水道、上下水道）" class="w-full p-3 text-sm border border-slate-300 rounded-xl bg-slate-50" />
+          <button type="submit" class="w-full bg-slate-900 text-white py-3 rounded-xl text-sm font-bold">確保枠を追加</button>
+        </form>
+      </div>
+    </details>
 
     <!-- 4. Budget & Categories -->
     <section class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">

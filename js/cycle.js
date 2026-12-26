@@ -532,7 +532,8 @@ export const computeCockpitSummary = ({
 
   const configuredMonthly = Number(appData?.budget?.monthly) || 0;
 
-  const reservesConfig = appData?.v2Settings?.monthlyReserves || [];
+  const useReserves = appData?.v2Settings?.useReserves === true;
+  const reservesConfig = useReserves ? appData?.v2Settings?.monthlyReserves || [] : [];
   const cycleOverrides = appData?.v2Settings?.reserveOverridesByCycle?.[cycle.key] || {};
   const reserves = computeReservesStatus(reservesConfig, cycleExpenses, cycleOverrides, appData.categories);
   const calendar = computeCalendarRadar(calendarEvents, cycle, today);
@@ -617,6 +618,7 @@ export const computeCockpitSummary = ({
     status,
     statusMessage,
     historical,
+    useReserves,
     reserves,
     calendar,
     smallTreats,
@@ -626,5 +628,127 @@ export const computeCockpitSummary = ({
     projectedVariableEnd,
     cycleExpenses,
     allExpenses
+  };
+};
+
+/**
+ * Deterministic color styling per category (unassigned = completely colorless!)
+ */
+const CATEGORY_PALETTE = [
+  { pill: 'bg-emerald-50 text-emerald-800 border-emerald-200', bar: '#059669' },
+  { pill: 'bg-orange-50 text-orange-800 border-orange-200', bar: '#ea580c' },
+  { pill: 'bg-amber-50 text-amber-800 border-amber-200', bar: '#d97706' },
+  { pill: 'bg-sky-50 text-sky-800 border-sky-200', bar: '#0284c7' },
+  { pill: 'bg-indigo-50 text-indigo-800 border-indigo-200', bar: '#4f46e5' },
+  { pill: 'bg-cyan-50 text-cyan-800 border-cyan-200', bar: '#0891b2' },
+  { pill: 'bg-rose-50 text-rose-800 border-rose-200', bar: '#e11d48' },
+  { pill: 'bg-purple-50 text-purple-800 border-purple-200', bar: '#9333ea' },
+  { pill: 'bg-pink-50 text-pink-800 border-pink-200', bar: '#db2777' },
+  { pill: 'bg-stone-100 text-stone-700 border-stone-200', bar: '#78716c' }
+];
+
+export const getCategoryStyle = (categoryId, categoryName = '', type = 'variable') => {
+  if (type === 'income') {
+    return { isUnassigned: false, pill: 'bg-blue-50 text-blue-700 border-blue-200', bar: '#2563eb' };
+  }
+  if (type === 'fixed' || String(categoryId) === 'fixed_auto') {
+    return { isUnassigned: false, pill: 'bg-slate-100 text-slate-600 border-slate-200', bar: '#64748b' };
+  }
+  const name = String(categoryName || '').trim();
+  if (!categoryId || String(categoryId) === 'unassigned' || name === '' || name === '未分類') {
+    return { isUnassigned: true, pill: '', bar: 'transparent' };
+  }
+
+  if (name.includes('スーパー')) return { isUnassigned: false, ...CATEGORY_PALETTE[0] };
+  if (name.includes('コンビニ')) return { isUnassigned: false, ...CATEGORY_PALETTE[1] };
+  if (name.includes('食費') || name.includes('外食') || name.includes('カフェ')) return { isUnassigned: false, ...CATEGORY_PALETTE[2] };
+  if (name.includes('日用品') || name.includes('ドラッグ')) return { isUnassigned: false, ...CATEGORY_PALETTE[3] };
+  if (name.includes('車') || name.includes('交通') || name.includes('ガソリン')) return { isUnassigned: false, ...CATEGORY_PALETTE[4] };
+  if (name.includes('光熱') || name.includes('電気') || name.includes('ガス') || name.includes('水道')) return { isUnassigned: false, ...CATEGORY_PALETTE[5] };
+  if (name.includes('交際') || name.includes('飲み')) return { isUnassigned: false, ...CATEGORY_PALETTE[6] };
+  if (name.includes('趣味') || name.includes('娯楽') || name.includes('服') || name.includes('美容')) return { isUnassigned: false, ...CATEGORY_PALETTE[7] };
+  if (name.includes('医療') || name.includes('健康')) return { isUnassigned: false, ...CATEGORY_PALETTE[8] };
+  if (name.includes('その他')) return { isUnassigned: false, ...CATEGORY_PALETTE[9] };
+
+  let hash = 0;
+  const key = `${categoryId}_${name}`;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return { isUnassigned: false, ...CATEGORY_PALETTE[hash % (CATEGORY_PALETTE.length - 1)] };
+};
+
+/**
+ * Daily spend & No-Spend Day (NMD) streak stats for a 16th-15th billing cycle
+ */
+export const computeCycleCalendarData = ({ cycle, cycleExpenses = [], calendarEvents = [], todayInput = new Date() }) => {
+  const today = parseLocalDate(todayInput);
+  const start = parseLocalDate(cycle.startDate);
+  const end = parseLocalDate(cycle.endDate);
+
+  const dayMap = {};
+  (cycleExpenses || []).forEach((e) => {
+    if (!e || e.is_deleted || !e.date) return;
+    const key = formatDate(e.date);
+    if (!dayMap[key]) dayMap[key] = { variableTotal: 0, fixedTotal: 0, incomeTotal: 0, items: [] };
+    dayMap[key].items.push(e);
+    const amt = Number(e.amount) || 0;
+    if (e.type === 'income') dayMap[key].incomeTotal += amt;
+    else if (e.type === 'fixed') dayMap[key].fixedTotal += amt;
+    else dayMap[key].variableTotal += amt;
+  });
+
+  const upcomingMap = {};
+  (calendarEvents || []).forEach((ev) => {
+    if (!ev || ev.is_deleted || !ev.date) return;
+    const key = formatDate(ev.date);
+    if (!upcomingMap[key]) upcomingMap[key] = [];
+    upcomingMap[key].push(ev);
+  });
+
+  const days = [];
+  let noSpendCount = 0;
+  let longestStreak = 0;
+  let runningStreak = 0;
+
+  for (let cur = new Date(start.getTime()); cur <= end; cur.setDate(cur.getDate() + 1)) {
+    const key = formatDate(cur);
+    const isFuture = cur > today;
+    const isToday = cur.getTime() === today.getTime();
+    const rec = dayMap[key] || { variableTotal: 0, fixedTotal: 0, incomeTotal: 0, items: [] };
+    const isNoSpend = !isFuture && rec.variableTotal === 0;
+
+    if (!isFuture) {
+      if (isNoSpend) {
+        noSpendCount += 1;
+        runningStreak += 1;
+        if (runningStreak > longestStreak) longestStreak = runningStreak;
+      } else {
+        runningStreak = 0;
+      }
+    }
+
+    days.push({
+      dateKey: key,
+      year: cur.getFullYear(),
+      month: cur.getMonth() + 1,
+      day: cur.getDate(),
+      dow: cur.getDay(),
+      isFuture,
+      isToday,
+      isNoSpend,
+      variableTotal: rec.variableTotal,
+      fixedTotal: rec.fixedTotal,
+      incomeTotal: rec.incomeTotal,
+      items: rec.items,
+      upcomingEvents: upcomingMap[key] || []
+    });
+  }
+
+  return {
+    days,
+    noSpendCount,
+    currentStreak: runningStreak,
+    longestStreak
   };
 };
