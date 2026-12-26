@@ -37,9 +37,6 @@ export const exportCycleCSV = (summary, getCategoryName) => {
   );
 };
 
-/**
- * Export a clean Markdown (.md) monthly review report for AI reflection / Obsidian backup
- */
 export const exportCycleMarkdown = (summary, getCategoryName) => {
   const {
     cycle,
@@ -66,36 +63,25 @@ export const exportCycleMarkdown = (summary, getCategoryName) => {
     `- 期間: ${formatDate(cycle.startDate)} 〜 ${formatDate(cycle.endDate)}`,
     `- 出力日: ${formatDate(new Date())}`,
     '',
-    '## サマリー（あと使えるお金）',
-    `- **実質あと使える枠**: ${formatCurrency(trueRemaining)}（残り${daysInfo.daysLeft}日 / 1日あたり ${formatCurrency(dailyAllowance)}）`,
-    `- 基準予算（収入込み）: ${formatCurrency(effectiveBudget)}`,
+    '## サマリー',
+    `- 実質あと使える額: ${formatCurrency(trueRemaining)}（残り${daysInfo.daysLeft}日 / 1日あたり ${formatCurrency(dailyAllowance)}）`,
+    `- 基準予算: ${formatCurrency(effectiveBudget)}`,
     `- 変動費実績: ${formatCurrency(variableExpense)}`,
     `- 固定費実績: ${formatCurrency(fixedExpense)}`,
     `- 収入合計: ${formatCurrency(totalIncome)}`,
-    `- 過去月平均（変動費）: ${historical.avgMonthlyVariable > 0 ? formatCurrency(historical.avgMonthlyVariable) : '集計中'}（目標: -¥10,000）`,
+    `- 有効月平均（変動費）: ${historical.avgMonthlyVariable > 0 ? formatCurrency(historical.avgMonthlyVariable) : '集計中'}（${historical.completedMonthsCount}ヶ月平均）`,
     '',
-    '## 小さな贅沢 & 我慢できた記録',
+    '## 小さな贅沢と見送り記録',
     `- 今月の小さな贅沢: ${smallTreats.cycleCount}回 / ${formatCurrency(smallTreats.cycleTotal)}`,
-    `- 衝動買い撃退（我慢できた！）: ${formatCurrency(savedResistedTotal)}`,
+    `- 購入見送り累計: ${formatCurrency(savedResistedTotal)}`,
     '',
-    '## 毎月あるが日付未定の確保枠',
-    '| 項目 | 月予算 | 実績 | 残り引当 | 状態 |',
+    '## 毎月の確保枠',
+    '| 項目 | 月予算 | 実績 | 残り確保 | 状態 |',
     '| --- | ---: | ---: | ---: | --- |',
     ...reserves.items.map(
       (r) =>
         `| ${r.name} | ${formatCurrency(r.budget)} | ${formatCurrency(r.actualSpent)} | ${formatCurrency(r.remainingReserve)} | ${r.isCompleted ? '済' : '確保中'} |`
     ),
-    '',
-    '## カレンダー予定出費（期間内）',
-    ...(calendar.inCycleEvents.length
-      ? [
-          '| 日付 | 予定 | 見込み金額 | 対象 |',
-          '| --- | --- | ---: | --- |',
-          ...calendar.inCycleEvents.map(
-            (ev) => `| ${ev.date} | ${ev.title} | ${formatCurrency(ev.estimatedAmount)} | ${ev.included ? '控除中' : '除外'} |`
-          )
-        ]
-      : ['- 予定出費なし']),
     '',
     '## 明細一覧',
     '| 日付 | カテゴリ | 金額 | 元 | メモ |',
@@ -117,27 +103,82 @@ export const exportCycleMarkdown = (summary, getCategoryName) => {
 };
 
 /**
- * Parse Vpass Shift_JIS CSV (backwards compatible with v1)
+ * Decode uploaded CSV file automatically supporting both UTF-8 (with/without BOM) and Shift_JIS (raw Vpass CSV)
+ */
+export const readCsvFileAutoEncoding = (file) => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('CSVファイルの読み込みに失敗しました'));
+    reader.onload = (e) => {
+      const buf = new Uint8Array(e.target.result);
+      // UTF-8 BOM check
+      if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+        resolve(new TextDecoder('utf-8').decode(buf));
+        return;
+      }
+      // Try UTF-8 strict first; if invalid bytes found, fall back to Shift_JIS
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+        resolve(text);
+      } catch {
+        resolve(new TextDecoder('shift_jis').decode(buf));
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  });
+};
+
+/**
+ * Parse Vpass CSV (single-month or multi-month merged) with accurate billed amount,
+ * utility/gasoline/merchant auto-classification, and duplicate + fixed-cost overlap detection.
  */
 export const parseVpassCsvText = (csvText, appData, allExpenses) => {
   const lines = csvText.split(/\r?\n/);
   const newItems = [];
+  const seenInBatch = new Set();
 
-  const guessCategory = (name) => {
-    const n = name || '';
-    const findCat = (kw) => appData.categories.find((c) => c.type === 'variable' && c.name.includes(kw));
-    if (n.includes('ガス') || n.includes('でんき') || n.includes('電気') || n.includes('水道') || n.includes('関西電力'))
-      return findCat('光熱')?.id || 'unassigned';
-    if (n.includes('ＥＴＣ') || n.includes('ETC') || n.includes('ＰＡＳＭＯ') || n.includes('Ｓｕｉｃａ'))
-      return findCat('交通')?.id || findCat('車')?.id || 'unassigned';
-    if (n.includes('セブン') || n.includes('ローソン') || n.includes('ファミマ') || n.includes('コンビニ'))
-      return findCat('コンビニ')?.id || findCat('食費')?.id || 'unassigned';
-    if (n.includes('オークワ') || n.includes('イオン') || n.includes('スーパー') || n.includes('ウエルシア') || n.includes('薬局'))
-      return findCat('スーパー')?.id || findCat('日用品')?.id || findCat('食費')?.id || 'unassigned';
-    if (n.includes('マクドナルド') || n.includes('すき家') || n.includes('カフェ') || n.includes('スタバ'))
-      return findCat('外食')?.id || findCat('食費')?.id || 'unassigned';
-    if (n.includes('給油') || n.includes('エネオス') || n.includes('ＥＮＥＯＳ') || n.includes('出光'))
-      return findCat('車')?.id || 'unassigned';
+  const normalize = (s) => (s || '').normalize('NFKC').toUpperCase();
+
+  const fixedCostNames = (appData.fixedCosts || []).map((fc) => normalize(fc.name));
+  const fixedCostAmounts = (appData.fixedCosts || []).map((fc) => Number(fc.amount) || 0);
+
+  const isLikelyFixedSubscription = (nameNorm, amount) => {
+    const subKeywords = ['富国生命', 'SBI証券投信積立', 'ラクテンモバイル', 'ソフトバンクM', 'NOTION'];
+    if (subKeywords.some((kw) => nameNorm.includes(normalize(kw)))) return true;
+    return fixedCostNames.some((fn, i) => fn && (nameNorm.includes(fn) || Math.abs(fixedCostAmounts[i] - amount) <= 100));
+  };
+
+  const guessCategory = (rawName) => {
+    const n = normalize(rawName);
+    const findCat = (kws) => {
+      for (const kw of kws) {
+        const hit = appData.categories.find((c) => c.type === 'variable' && normalize(c.name).includes(normalize(kw)));
+        if (hit) return hit.id;
+      }
+      return null;
+    };
+
+    if (['東邦ガス', '東邦液化ガス', 'ガス', 'デンキ', '電気', 'ジヨウゲスイドウ', '水道'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['光熱', '水道', 'ガス', '電気', 'その他']) || 'unassigned';
+    }
+    if (['給油', 'ENEOS', 'エネオス', '御浜SS', 'ETC', 'イエローハット', 'タイムズパーキング'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['車', 'ガソリン', '交通']) || 'unassigned';
+    }
+    if (['スマートEX', '近鉄', 'PASMO', 'SUICA', 'タッチ決済交通', 'WILLER', 'JR東日本', 'GO(タクシー'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['交通', '車', '出張', 'その他']) || 'unassigned';
+    }
+    if (['セブン', 'ローソン', 'ファミリーマート', 'ファミマ', 'ミニストップ'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['コンビニ', '食費']) || 'unassigned';
+    }
+    if (['オークワ', 'ラ・ムー', 'マックスバリュ', 'ギユ', 'サンシ', 'Aコープ', 'コープ', '霜ふり本舗'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['スーパー', '食費']) || 'unassigned';
+    }
+    if (['ウエルシア', 'ダイソー', 'コメリ', 'イオンリテール', 'ワークマン', 'ユニクロ', 'ジーユー'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['日用品', 'スーパー', '衣服']) || 'unassigned';
+    }
+    if (['マクドナルド', 'モスバーガー', '松屋', 'なか卯', '丸亀製麺', 'バーガーキング', 'すき家', 'しゃぶ葉', 'COCO壱', '嘉興飯店', 'スターバックス', 'ドトール', 'コメダ', 'はなまる', 'パスタ', 'らーめん', 'ラーメン', '食堂', '笑和', '月のうさぎ', '来来亭', 'あじへい', '讃岐や', 'や台ずし', 'トラットリア', 'ゼッテリア', 'フードコート', 'ほっかほっか亭'].some((k) => n.includes(normalize(k)))) {
+      return findCat(['外食', '食費']) || 'unassigned';
+    }
     return 'unassigned';
   };
 
@@ -146,30 +187,45 @@ export const parseVpassCsvText = (csvText, appData, allExpenses) => {
     if (cols.length >= 6 && /^\d{4}\/\d{2}\/\d{2}$/.test(cols[0])) {
       const date = cols[0].replace(/\//g, '-');
       const name = cols[1];
-      const amount = parseInt((cols[2] || '').replace(/,/g, ''), 10);
+      // Use col[5] (今回請求額) so installment charges match actual monthly payment
+      const amountRaw = (cols[5] || cols[2] || '').replace(/,/g, '');
+      const amount = parseInt(amountRaw, 10);
       const memo = cols[6] || '';
-      if (!isNaN(amount) && amount > 0) {
-        const isDuplicate =
-          allExpenses.some((exp) => {
-            if (exp.is_deleted) return false;
-            if (Number(exp.amount) !== amount) return false;
-            const d1 = parseLocalDate(date).getTime();
-            const d2 = parseLocalDate(exp.date).getTime();
-            return Math.abs(d1 - d2) / 86400000 <= 3;
-          }) || newItems.some((item) => item.amount === amount && item.name === name && item.date === date);
+      if (isNaN(amount) || amount <= 0) return;
 
-        newItems.push({
-          id: generateUUID(),
-          date,
-          name,
-          amount,
-          memo,
-          cycleKey: getCycle(date).v1Key,
-          isDuplicate,
-          selected: !isDuplicate,
-          categoryId: guessCategory(name)
-        });
-      }
+      const batchKey = `${date}|${name}|${amount}`;
+      if (seenInBatch.has(batchKey)) return;
+      seenInBatch.add(batchKey);
+
+      const nName = normalize(name);
+      const isUtilityOrGas = ['東邦ガス', '東邦液化ガス', 'ジヨウゲスイドウ', '給油', 'ENEOS', '御浜SS'].some((k) =>
+        nName.includes(normalize(k))
+      );
+
+      const matchedExisting = allExpenses.some((exp) => {
+        if (exp.is_deleted || exp.type === 'income') return false;
+        if (Number(exp.amount) !== amount) return false;
+        const d1 = parseLocalDate(date).getTime();
+        const d2 = parseLocalDate(exp.date).getTime();
+        return Math.abs(d1 - d2) / 86400000 <= 3;
+      });
+
+      const isFixedOverlap = !isUtilityOrGas && isLikelyFixedSubscription(nName, amount);
+      const isDuplicate = matchedExisting || isFixedOverlap;
+
+      newItems.push({
+        id: generateUUID(),
+        date,
+        name,
+        amount,
+        memo,
+        cycleKey: getCycle(date).v1Key,
+        isDuplicate,
+        dupReason: matchedExisting ? '登録済' : isFixedOverlap ? '固定費/積立候補' : '',
+        isUtilityOrGas,
+        selected: !isDuplicate,
+        categoryId: guessCategory(name)
+      });
     }
   });
 

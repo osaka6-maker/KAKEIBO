@@ -9,27 +9,22 @@ export const FIREBASE_CONFIG = {
   measurementId: "G-CDQSRV1M3N"
 };
 
-// Strict single-user UID allowlist (matches Firestore Security Rules & GAS backend)
 export const ALLOWED_UID = "7piOjSUhCcg2VddL2wSrY0YU6Bm1";
-
-// Target monthly reduction in JPY
 export const MONTHLY_REDUCTION_GOAL = 10000;
 
-// Default base-salary-only settings (残業ゼロ前提の生活防衛設定)
 export const DEFAULT_INCOME_PROFILE = {
-  baseSalaryNet: 200000,      // 残業ゼロの最低保証・基本給手取り（設定画面で変更）
-  preemptiveSavings: 20000,   // 基本給から先取りする毎月貯蓄額
-  overtimeBufferTarget: 200000 // クレカ先払い卒業バッファ目標（生活費1ヶ月分）
+  baseSalaryNet: 200000,
+  preemptiveSavings: 20000,
+  overtimeBufferTarget: 200000
 };
 
-// Default monthly unfixed-date recurring reserves (毎月必ずあるが日付未定の確保枠)
+// Tuned to actual recurring unfixed-date costs from Vpass history
 export const DEFAULT_MONTHLY_RESERVES = [
   {
     id: "res_gasoline",
     name: "ガソリン代",
-    budget: 10000,
-    keywords: ["給油", "エネオス", "ENEOS", "出光", "アポロ", "コスモ", "ガソリン", "SS"],
-    categoryHint: "車",
+    budget: 15000,
+    keywords: ["給油", "エネオス", "ENEOS", "出光", "アポロ", "コスモ", "ガソリン", "御浜SS", "松阪立田"],
     icon: "fuel",
     enabled: true
   },
@@ -38,31 +33,27 @@ export const DEFAULT_MONTHLY_RESERVES = [
     name: "散髪",
     budget: 4500,
     keywords: ["散髪", "理容", "美容", "カット", "床屋", "HAIR", "SALON"],
-    categoryHint: "日用品",
     icon: "scissors",
     enabled: true
   },
   {
     id: "res_electricity",
-    name: "電気代",
-    budget: 8000,
-    keywords: ["電気", "でんき", "関西電力", "東京電力", "中部電力", "オクトパス"],
-    categoryHint: "光熱",
+    name: "電気・都市ガス（東邦ガス）",
+    budget: 6500,
+    keywords: ["東邦ガス", "電気", "でんき", "関西電力", "東京電力", "中部電力"],
     icon: "zap",
     enabled: true
   },
   {
     id: "res_gas",
-    name: "ガス代",
-    budget: 5000,
-    keywords: ["ガス", "大阪ガス", "東邦ガス", "東京ガス"],
-    categoryHint: "光熱",
+    name: "LPガス（東邦液化ガス）",
+    budget: 5500,
+    keywords: ["東邦液化ガス", "ガス料金", "大阪ガス", "東京ガス"],
     icon: "flame",
     enabled: true
   }
 ];
 
-// Keywords that commonly indicate "小さな贅沢" (micro-treats at convenience stores / supermarkets / cafes)
 export const SMALL_TREAT_KEYWORDS = [
   "セブン", "SEVEN", "ローソン", "LAWSON", "ファミマ", "ファミリーマート", "FAMILYMART",
   "ミニストップ", "デイリー", "コンビニ", "スタバ", "STARBUCKS", "ドトール", "タリーズ",

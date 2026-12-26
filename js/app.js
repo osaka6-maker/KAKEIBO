@@ -37,7 +37,12 @@ import {
   todoistPullTasks,
   triggerGasSync
 } from './ai-gatekeeper.js';
-import { exportCycleCSV, exportCycleMarkdown, parseVpassCsvText } from './export.js';
+import {
+  exportCycleCSV,
+  exportCycleMarkdown,
+  parseVpassCsvText,
+  readCsvFileAutoEncoding
+} from './export.js';
 import { renderHomeHTML } from './ui-home.js';
 import { renderAiTabHTML } from './ui-ai.js';
 import { renderHistoryHTML } from './ui-history.js';
@@ -53,7 +58,8 @@ const initialData = {
     { id: 3, name: 'スーパー', type: 'variable', groupId: 'g1' },
     { id: 4, name: '日用品', type: 'variable', groupId: 'g2' },
     { id: 5, name: '車・交通', type: 'variable', groupId: 'g2' },
-    { id: 6, name: '交際費', type: 'variable', groupId: 'g2' },
+    { id: 6, name: '光熱費', type: 'variable', groupId: 'g2' },
+    { id: 7, name: '交際費', type: 'variable', groupId: 'g2' },
     { id: 9, name: 'その他', type: 'variable', groupId: 'g3' },
     { id: 101, name: '出張手当', type: 'income' },
     { id: 102, name: 'その他収入', type: 'income' }
@@ -73,12 +79,7 @@ let savedResistances = [];
 
 let activeTab = window.location.hash === '#ai' ? 'ai' : 'home';
 let viewCycleDate = new Date();
-let currentTransactionType = 'expense';
-let selectedVariableCategoryId = null;
-let quickSmallTreatFlag = false;
-let quickPaymentMethod = 'cash';
-let showFixedForm = false;
-let includeFixedCostsInChart = true;
+let includeFixedCostsInChart = false;
 let showMoMDiff = true;
 let isSyncing = false;
 let isGasSyncing = false;
@@ -88,6 +89,15 @@ let lastWidgetSyncHash = '';
 const yearlyState = {
   year: new Date().getFullYear(),
   subTab: 'trend'
+};
+
+const quickAddState = {
+  isOpen: false,
+  type: 'expense',
+  categoryId: null,
+  paymentMethod: 'cash',
+  isSmallTreat: false,
+  date: formatDate(new Date())
 };
 
 const aiState = {
@@ -110,7 +120,7 @@ const modalState = {
   editExp: { isOpen: false, expId: null, source: 'manual' },
   editSpecial: { isOpen: false, stId: null },
   deleteCat: { isOpen: false, catId: null },
-  importCsv: { isOpen: false, items: [] },
+  importCsv: { isOpen: false, items: [], filter: 'new' },
   salary: { isOpen: false }
 };
 
@@ -144,7 +154,7 @@ const sanitizeAppData = () => {
     appData.chartGroups = {
       g1: { name: '食費', color: 'bg-orange-400' },
       g2: { name: '生活・趣味', color: 'bg-blue-500' },
-      g3: { name: 'その他', color: 'bg-gray-400' },
+      g3: { name: 'その他', color: 'bg-slate-400' },
       g4: { name: '未割り当て', color: 'bg-emerald-500' },
       g5: { name: 'グループ5', color: 'bg-purple-500' },
       g6: { name: 'グループ6', color: 'bg-pink-500' }
@@ -164,6 +174,9 @@ const sanitizeAppData = () => {
   }
   if (!Array.isArray(appData.v2Settings.salaryRecords)) {
     appData.v2Settings.salaryRecords = [];
+  }
+  if (!appData.v2Settings.averageConfig) {
+    appData.v2Settings.averageConfig = { excludeCycles: [], includeCycles: [] };
   }
   if (!appData.v2Settings.budgetMode) {
     appData.v2Settings.budgetMode = 'base_salary';
@@ -198,8 +211,8 @@ const updateSyncIcon = () => {
   const el = document.getElementById('header-sync-status');
   if (!el) return;
   el.innerHTML = isSyncing
-    ? '<i data-lucide="refresh-cw" class="w-4 h-4 text-blue-500 animate-spin"></i>'
-    : '<i data-lucide="cloud-check" class="w-4 h-4 text-emerald-500"></i>';
+    ? '<i data-lucide="refresh-cw" class="w-4 h-4 text-slate-500 animate-spin"></i>'
+    : '<i data-lucide="cloud-check" class="w-4 h-4 text-emerald-700"></i>';
   refreshIcons();
 };
 
@@ -299,19 +312,21 @@ const renderHeaderHTML = (summary) => {
     .join('');
 
   return `
-    <div class="flex items-center gap-2">
-      <h1 class="font-black text-base text-emerald-700 flex items-center tracking-tight">
-        <i data-lucide="wallet" class="w-5 h-5 mr-1.5"></i>KAKEIBO
-      </h1>
-      <button type="button" class="nav-btn text-[11px] font-bold px-2.5 py-1 rounded-full ${activeTab === 'todo' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-700 border border-rose-200'}" data-tab="todo">
-        ✓Todoist
+    <div class="flex items-center gap-2.5">
+      <h1 class="font-bold text-lg text-slate-900 tracking-tight">KAKEIBO</h1>
+      <button type="button" class="nav-btn text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors ${
+        activeTab === 'todo'
+          ? 'bg-slate-900 text-white border-slate-900'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+      }" data-tab="todo">
+        リスト
       </button>
     </div>
-    <div class="flex items-center space-x-2">
+    <div class="flex items-center gap-2.5">
       <div id="header-sync-status" class="flex items-center justify-center"></div>
       <div class="relative">
-        <select id="cycle-select" class="text-xs font-bold bg-gray-100 pl-3 pr-7 py-1.5 rounded-full text-gray-700 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-emerald-500">${optionsHTML}</select>
-        <i data-lucide="chevron-down" class="w-3 h-3 text-gray-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        <select id="cycle-select" class="text-sm font-bold bg-slate-100 pl-3.5 pr-8 py-1.5 rounded-xl text-slate-800 appearance-none outline-none cursor-pointer focus:ring-2 focus:ring-[#0b6e4f]">${optionsHTML}</select>
+        <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
       </div>
     </div>`;
 };
@@ -319,28 +334,104 @@ const renderHeaderHTML = (summary) => {
 const renderNavHTML = () => {
   const items = [
     { id: 'home', label: 'ホーム', icon: 'home' },
-    { id: 'ai', label: 'AI相談', icon: 'camera', highlight: true },
-    { id: 'history', label: '履歴', icon: 'list' },
-    { id: 'yearly', label: '年次', icon: 'trending-up' },
+    { id: 'ai', label: 'AI相談', icon: 'scan-line' },
+    { id: 'history', label: '明細', icon: 'list' },
+    { id: 'yearly', label: '分析', icon: 'bar-chart-3' },
     { id: 'settings', label: '設定', icon: 'settings' }
   ];
   return items
     .map((item) => {
       const isActive = activeTab === item.id;
-      const colorClass = isActive
-        ? item.highlight
-          ? 'text-rose-600'
-          : 'text-emerald-600'
-        : 'text-gray-400 hover:text-gray-600';
       return `
-        <button class="nav-btn flex flex-col items-center justify-center w-1/5 py-1.5 transition-colors ${colorClass}" data-tab="${item.id}" aria-label="${item.label}">
-          <div class="mb-0.5 ${item.highlight && !isActive ? 'bg-slate-900 text-white p-1.5 -mt-3 rounded-full shadow-md' : ''} ${isActive ? 'scale-110' : ''} transition-transform">
-            <i data-lucide="${item.icon}" class="w-5 h-5"></i>
-          </div>
-          <span class="text-[10px] font-extrabold">${item.label}</span>
+        <button class="nav-btn flex flex-col items-center justify-center w-1/5 py-1.5 transition-colors ${
+          isActive ? 'text-[#0b6e4f]' : 'text-slate-400 hover:text-slate-700'
+        }" data-tab="${item.id}" aria-label="${item.label}">
+          <i data-lucide="${item.icon}" class="w-5 h-5 mb-1"></i>
+          <span class="text-xs font-bold">${item.label}</span>
         </button>`;
     })
     .join('');
+};
+
+const renderQuickAddSheetHTML = () => {
+  if (!quickAddState.isOpen) return '';
+  const cats = appData.categories.filter(
+    (c) => c.type === (quickAddState.type === 'expense' ? 'variable' : 'income')
+  );
+  const catGridHTML = cats
+    .map((c) => {
+      const selected = String(quickAddState.categoryId) === String(c.id);
+      return `
+        <button type="button" class="qa-cat-btn min-h-[46px] px-2 py-2 rounded-xl text-sm font-bold border transition-colors truncate ${
+          selected
+            ? 'bg-[#0b6e4f] text-white border-[#0b6e4f] shadow-sm'
+            : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+        }" data-id="${c.id}">${escapeHTML(c.name)}</button>`;
+    })
+    .join('');
+
+  return `
+    <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-end justify-center z-50">
+      <article class="bg-white w-full max-w-md rounded-t-3xl p-5 pb-safe shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
+        <header class="flex items-center justify-between">
+          <h3 class="text-lg font-bold text-slate-900">収支を記録</h3>
+          <button type="button" id="close-quick-add-btn" class="p-2 text-slate-400 hover:text-slate-700" aria-label="閉じる">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </header>
+
+        <form id="quick-add-form" class="space-y-4">
+          <!-- Step 1: Expense / Income Toggle -->
+          <div class="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
+            <button type="button" class="qa-type-btn py-2.5 rounded-lg text-sm font-bold ${
+              quickAddState.type === 'expense' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+            }" data-type="expense">支出</button>
+            <button type="button" class="qa-type-btn py-2.5 rounded-lg text-sm font-bold ${
+              quickAddState.type === 'income' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500'
+            }" data-type="income">収入</button>
+          </div>
+
+          <!-- Step 2: Big Numeric Amount Input -->
+          <div class="relative">
+            <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-2xl font-bold">¥</span>
+            <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-slate-50 border border-slate-300 rounded-2xl text-3xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b6e4f]" required />
+          </div>
+
+          <!-- Step 3: Spacious 3-Column Category Touch Grid -->
+          <div>
+            <div class="text-xs font-bold text-slate-500 mb-2">カテゴリを選択</div>
+            <div class="grid grid-cols-3 gap-2">${catGridHTML}</div>
+          </div>
+
+          <!-- Step 4: Payment & Small Treat Options + Date + Memo -->
+          ${
+            quickAddState.type === 'expense'
+              ? `<div class="grid grid-cols-2 gap-2.5">
+                  <button type="button" id="qa-toggle-payment" class="py-3 px-3 rounded-xl text-sm font-bold border ${
+                    quickAddState.paymentMethod === 'card'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }">${quickAddState.paymentMethod === 'card' ? '支払：クレジットカード' : '支払：現金・その他'}</button>
+                  <button type="button" id="qa-toggle-treat" class="py-3 px-3 rounded-xl text-sm font-bold border ${
+                    quickAddState.isSmallTreat
+                      ? 'bg-red-600 text-white border-red-600'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }">${quickAddState.isSmallTreat ? '小さな贅沢：ON' : '小さな贅沢：OFF'}</button>
+                </div>`
+              : ''
+          }
+
+          <div class="grid grid-cols-12 gap-2.5">
+            <input type="date" id="qa-date" value="${escapeHTML(quickAddState.date)}" class="col-span-5 p-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium" required />
+            <input type="text" id="qa-memo" placeholder="店名・メモ（任意）" class="col-span-7 p-3 bg-slate-50 border border-slate-300 rounded-xl text-sm" />
+          </div>
+
+          <button type="submit" class="w-full h-14 bg-[#0b6e4f] hover:bg-[#07503a] text-white font-bold text-base rounded-2xl shadow-sm">
+            記録を保存する
+          </button>
+        </form>
+      </article>
+    </div>`;
 };
 
 const renderModals = () => {
@@ -348,51 +439,61 @@ const renderModals = () => {
   if (!container) return;
   let html = '';
 
-  // Salary Split Recording Modal (基本給 vs 残業代・聖域)
+  html += renderQuickAddSheetHTML();
+
+  // Salary Split Modal
   if (modalState.salary.isOpen) {
     const now = new Date();
     const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const defaultBase = appData?.v2Settings?.incomeProfile?.baseSalaryNet || 200000;
     html += `
-      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-        <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-3">
-          <h3 class="font-extrabold text-sm text-gray-900 flex items-center gap-1.5">
-            <i data-lucide="banknote" class="w-4 h-4 text-emerald-600"></i>給料を記録（基本給と残業代を分離）
-          </h3>
-          <p class="text-[11px] text-gray-500 leading-relaxed">
-            基本給と残業代を分けて記録すると、残業代が自動的に「クレカ先払い用バッファ」へ隔離されます。
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+        <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+          <h3 class="font-bold text-lg text-slate-900">給料を記録</h3>
+          <p class="text-xs text-slate-600 leading-relaxed">
+            基本給と残業代を分けて記録します。残業代・手当は自動的に前払いバッファへ隔離されます。
           </p>
           <form id="add-salary-form" class="space-y-3">
             <div>
-              <label class="block text-xs font-bold text-gray-600 mb-1">対象月</label>
-              <input type="month" id="sal-month" value="${defaultMonth}" class="w-full p-2.5 border rounded-xl text-sm bg-gray-50" required>
+              <label class="block text-xs font-bold text-slate-600 mb-1">対象月</label>
+              <input type="month" id="sal-month" value="${defaultMonth}" class="w-full p-3 border border-slate-300 rounded-xl text-base bg-slate-50" required>
             </div>
             <div>
-              <label class="block text-xs font-bold text-gray-600 mb-1">基本給手取り（生活費ベース）</label>
-              <input type="number" id="sal-base" value="${defaultBase}" class="w-full p-2.5 border rounded-xl text-sm font-bold bg-gray-50" required>
+              <label class="block text-xs font-bold text-slate-600 mb-1">基本給手取り（生活費ベース）</label>
+              <input type="number" id="sal-base" value="${defaultBase}" class="num w-full p-3 border border-slate-300 rounded-xl text-base font-bold bg-slate-50" required>
             </div>
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-2 gap-2.5">
               <div>
-                <label class="block text-xs font-bold text-emerald-700 mb-1">残業代（聖域へ）</label>
-                <input type="number" id="sal-overtime" value="0" class="w-full p-2.5 border border-emerald-200 rounded-xl text-sm font-bold bg-emerald-50/40" required>
+                <label class="block text-xs font-bold text-emerald-800 mb-1">残業代（隔離）</label>
+                <input type="number" id="sal-overtime" value="0" class="num w-full p-3 border border-emerald-300 rounded-xl text-base font-bold bg-emerald-50/40" required>
               </div>
               <div>
-                <label class="block text-xs font-bold text-emerald-700 mb-1">手当・賞与（聖域へ）</label>
-                <input type="number" id="sal-bonus" value="0" class="w-full p-2.5 border border-emerald-200 rounded-xl text-sm font-bold bg-emerald-50/40">
+                <label class="block text-xs font-bold text-emerald-800 mb-1">手当・賞与</label>
+                <input type="number" id="sal-bonus" value="0" class="num w-full p-3 border border-emerald-300 rounded-xl text-base font-bold bg-emerald-50/40">
               </div>
             </div>
-            <input type="text" id="sal-note" placeholder="メモ（例: 残業25時間）" class="w-full p-2.5 border rounded-xl text-sm bg-gray-50">
-            <div class="flex space-x-2 pt-1">
-              <button type="button" id="close-salary-modal-btn" class="flex-1 bg-gray-200 py-2.5 rounded-xl font-bold text-xs">キャンセル</button>
-              <button type="submit" class="flex-1 bg-emerald-600 text-white py-2.5 rounded-xl font-bold text-xs">保存する</button>
+            <input type="text" id="sal-note" placeholder="メモ（任意）" class="w-full p-3 border border-slate-300 rounded-xl text-sm bg-slate-50">
+            <div class="flex gap-2.5 pt-1">
+              <button type="button" id="close-salary-modal-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm text-slate-700">キャンセル</button>
+              <button type="submit" class="flex-1 bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">保存する</button>
             </div>
           </form>
         </article>
       </div>`;
   }
 
+  // Enhanced Vpass CSV Backfill Modal with Filter Chips
   if (modalState.importCsv.isOpen) {
-    const itemsHTML = modalState.importCsv.items
+    const filter = modalState.importCsv.filter || 'new';
+    const allItems = modalState.importCsv.items;
+    const filteredItems = allItems.filter((item) => {
+      if (filter === 'new') return !item.isDuplicate;
+      if (filter === 'utility') return item.isUtilityOrGas;
+      return true;
+    });
+    const selectedCount = allItems.filter((i) => i.selected).length;
+
+    const itemsHTML = filteredItems
       .map((item) => {
         const catOptions =
           `<option value="unassigned">未分類</option>` +
@@ -401,33 +502,45 @@ const renderModals = () => {
             .map((c) => `<option value="${c.id}" ${String(c.id) === String(item.categoryId) ? 'selected' : ''}>${escapeHTML(c.name)}</option>`)
             .join('');
         return `
-        <article class="p-3 border-b border-gray-100 flex items-center ${item.isDuplicate ? 'bg-gray-100 opacity-60' : 'bg-white'}">
-          <input type="checkbox" class="csv-item-check w-5 h-5 text-emerald-500 rounded mr-3 shrink-0" data-id="${item.id}" ${item.selected ? 'checked' : ''}>
-          <div class="flex-1 min-w-0 pr-2">
-            <div class="text-[10px] text-gray-500">${item.date} ${item.isDuplicate ? '<span class="bg-gray-200 px-1 rounded ml-1">登録済かも</span>' : '<span class="bg-blue-100 text-blue-600 px-1 rounded ml-1">新規</span>'}</div>
-            <div class="text-xs font-bold text-gray-800 truncate">${escapeHTML(item.name)}</div>
+        <article class="p-4 border-b border-slate-100 flex items-center gap-3 ${item.isDuplicate ? 'bg-slate-50 opacity-70' : 'bg-white'}">
+          <input type="checkbox" class="csv-item-check w-5 h-5 text-[#0b6e4f] rounded shrink-0" data-id="${item.id}" ${item.selected ? 'checked' : ''}>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="text-xs text-slate-500 num">${item.date}</span>
+              ${
+                item.isDuplicate
+                  ? `<span class="text-xs bg-slate-200 text-slate-700 px-2 py-0.5 rounded">${escapeHTML(item.dupReason || '登録済')}</span>`
+                  : `<span class="text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold">未登録</span>`
+              }
+            </div>
+            <div class="text-sm font-bold text-slate-900 truncate mt-1">${escapeHTML(item.name)}</div>
           </div>
-          <div class="flex flex-col items-end shrink-0 gap-1">
-            <span class="font-bold text-xs">${formatCurrency(item.amount)}</span>
-            <select class="text-xs border rounded p-1 w-24 bg-gray-50 csv-item-cat-select" data-id="${item.id}">${catOptions}</select>
+          <div class="flex flex-col items-end shrink-0 gap-1.5">
+            <span class="num font-bold text-sm text-slate-900">${formatCurrency(item.amount)}</span>
+            <select class="text-xs border border-slate-300 rounded-lg p-1.5 w-28 bg-slate-50 csv-item-cat-select" data-id="${item.id}">${catOptions}</select>
           </div>
         </article>`;
       })
       .join('');
 
     html += `
-      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-gray-50 z-50 flex flex-col">
-        <header class="bg-white px-4 py-3 border-b flex justify-between items-center">
-          <h3 class="font-bold text-sm">Vpass CSV取り込み確認</h3>
-          <button id="close-csv-modal" class="text-gray-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-50 z-50 flex flex-col">
+        <header class="bg-white px-4 py-3.5 border-b border-slate-200 flex justify-between items-center shrink-0">
+          <h3 class="font-bold text-base text-slate-900">CSV 抜け漏れ照合（全${allItems.length}件）</h3>
+          <button id="close-csv-modal" class="text-slate-500 p-1.5"><i data-lucide="x" class="w-5 h-5"></i></button>
         </header>
-        <div class="flex-1 overflow-y-auto bg-white">${itemsHTML || '<div class="p-6 text-center text-xs text-gray-400">該当データなし</div>'}</div>
-        <footer class="bg-white p-4 border-t pb-safe">
-          <div class="flex justify-between items-center mb-2 text-xs">
-            <label class="flex items-center font-bold"><input type="checkbox" id="csv-check-all" class="mr-2">新規をすべて選択</label>
-            <span class="font-bold">選択中: <strong id="csv-selected-count" class="text-emerald-600">${modalState.importCsv.items.filter((i) => i.selected).length}</strong>件</span>
+        <div class="bg-white px-4 py-2.5 border-b border-slate-200 flex gap-2 shrink-0">
+          <button type="button" class="csv-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold ${filter === 'new' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}" data-filter="new">未登録のみ (${allItems.filter((i) => !i.isDuplicate).length})</button>
+          <button type="button" class="csv-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold ${filter === 'utility' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}" data-filter="utility">光熱・ガソリン (${allItems.filter((i) => i.isUtilityOrGas).length})</button>
+          <button type="button" class="csv-filter-btn px-3 py-1.5 rounded-lg text-xs font-bold ${filter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}" data-filter="all">すべて</button>
+        </div>
+        <div class="flex-1 overflow-y-auto bg-white">${itemsHTML || '<div class="p-8 text-center text-sm text-slate-500">該当する明細がありません</div>'}</div>
+        <footer class="bg-white p-4 border-t border-slate-200 pb-safe shrink-0 space-y-2.5">
+          <div class="flex justify-between items-center text-sm">
+            <label class="flex items-center font-bold text-slate-700"><input type="checkbox" id="csv-check-all" class="w-4 h-4 mr-2">未登録をすべて選択</label>
+            <span class="font-bold text-slate-800">選択中: <strong id="csv-selected-count" class="num text-[#0b6e4f] text-base">${selectedCount}</strong>件</span>
           </div>
-          <button id="exec-csv-import-btn" class="w-full bg-emerald-600 text-white font-bold py-3 rounded-xl text-sm">選択した項目を登録する</button>
+          <button id="exec-csv-import-btn" class="w-full bg-[#0b6e4f] hover:bg-[#07503a] text-white font-bold py-3.5 rounded-xl text-base">選択した項目を一括登録する</button>
         </footer>
       </div>`;
   }
@@ -445,20 +558,20 @@ const renderModals = () => {
             .map((c) => `<option value="${c.id}" ${String(c.id) === String(exp.categoryId) ? 'selected' : ''}>${escapeHTML(c.name)}</option>`)
             .join('');
       html += `
-        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl">
-            <h3 class="font-bold text-sm mb-3">記録の編集</h3>
+        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+          <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+            <h3 class="font-bold text-lg text-slate-900">記録を編集</h3>
             <form id="edit-expense-form" class="space-y-3">
               <input type="hidden" id="edit-exp-id" value="${escapeHTML(exp.id)}">
               <input type="hidden" id="edit-exp-source" value="${escapeHTML(modalState.editExp.source)}">
-              ${isFixed ? `<div class="text-xs font-bold bg-blue-50 p-2.5 rounded-lg">${escapeHTML(exp.name || '固定費')}</div>` : `<div><label class="block text-xs mb-1">カテゴリ</label><select id="edit-exp-cat" class="w-full p-2 border rounded-xl text-sm">${catOptions}</select></div>`}
-              <div><label class="block text-xs mb-1">金額</label><input type="number" id="edit-exp-amount" value="${escapeHTML(exp.amount)}" class="w-full p-2 border rounded-xl text-sm" required></div>
-              <div><label class="block text-xs mb-1">日付</label><input type="date" id="edit-exp-date" value="${escapeHTML(exp.date)}" class="w-full p-2 border rounded-xl text-sm" required></div>
-              <div><label class="block text-xs mb-1">メモ</label><input type="text" id="edit-exp-memo" value="${escapeHTML(exp.memo || exp.merchant || '')}" class="w-full p-2 border rounded-xl text-sm"></div>
-              ${!isFixed && exp.type !== 'income' ? `<label class="flex items-center gap-2 text-xs font-bold text-rose-600"><input type="checkbox" id="edit-exp-treat" ${exp.isSmallTreat ? 'checked' : ''}> 🍬 小さな贅沢として記録</label>` : ''}
-              <div class="flex space-x-2 pt-1">
-                <button type="button" id="close-edit-exp-btn" class="flex-1 bg-gray-200 py-2.5 rounded-xl font-bold text-xs">キャンセル</button>
-                <button type="submit" class="flex-1 bg-emerald-600 text-white py-2.5 rounded-xl font-bold text-xs">保存</button>
+              ${isFixed ? `<div class="text-sm font-bold bg-slate-100 p-3 rounded-xl">${escapeHTML(exp.name || '固定費')}</div>` : `<div><label class="block text-xs font-bold text-slate-600 mb-1">カテゴリ</label><select id="edit-exp-cat" class="w-full p-3 border border-slate-300 rounded-xl text-base bg-slate-50">${catOptions}</select></div>`}
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">金額</label><input type="number" id="edit-exp-amount" value="${escapeHTML(exp.amount)}" class="num w-full p-3 border border-slate-300 rounded-xl text-base font-bold bg-slate-50" required></div>
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">日付</label><input type="date" id="edit-exp-date" value="${escapeHTML(exp.date)}" class="w-full p-3 border border-slate-300 rounded-xl text-base bg-slate-50" required></div>
+              <div><label class="block text-xs font-bold text-slate-600 mb-1">メモ</label><input type="text" id="edit-exp-memo" value="${escapeHTML(exp.memo || exp.merchant || '')}" class="w-full p-3 border border-slate-300 rounded-xl text-base bg-slate-50"></div>
+              ${!isFixed && exp.type !== 'income' ? `<label class="flex items-center gap-2.5 text-sm font-bold text-slate-800 pt-1"><input type="checkbox" id="edit-exp-treat" class="w-4 h-4" ${exp.isSmallTreat ? 'checked' : ''}> 小さな贅沢としてマークする</label>` : ''}
+              <div class="flex gap-2.5 pt-2">
+                <button type="button" id="close-edit-exp-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm text-slate-700">キャンセル</button>
+                <button type="submit" class="flex-1 bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">保存</button>
               </div>
             </form>
           </article>
@@ -471,22 +584,22 @@ const renderModals = () => {
     if (st) {
       const currY = new Date().getFullYear();
       html += `
-        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl">
-            <h3 class="font-bold text-sm mb-3">特別収支の編集</h3>
+        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+          <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+            <h3 class="font-bold text-lg text-slate-900">特別収支を編集</h3>
             <form id="edit-special-form" class="space-y-3">
               <input type="hidden" id="edit-st-id" value="${st.id}">
-              <div class="grid grid-cols-2 gap-2">
-                <select id="edit-st-year" class="p-2 border rounded-xl text-sm"><option value="${currY - 1}" ${st.year === currY - 1 ? 'selected' : ''}>${currY - 1}年</option><option value="${currY}" ${st.year === currY ? 'selected' : ''}>${currY}年</option><option value="${currY + 1}" ${st.year === currY + 1 ? 'selected' : ''}>${currY + 1}年</option></select>
-                <select id="edit-st-month" class="p-2 border rounded-xl text-sm">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${st.month === i + 1 ? 'selected' : ''}>${i + 1}月</option>`).join('')}</select>
+              <div class="grid grid-cols-2 gap-2.5">
+                <select id="edit-st-year" class="p-3 border border-slate-300 rounded-xl text-sm"><option value="${currY - 1}" ${st.year === currY - 1 ? 'selected' : ''}>${currY - 1}年</option><option value="${currY}" ${st.year === currY ? 'selected' : ''}>${currY}年</option><option value="${currY + 1}" ${st.year === currY + 1 ? 'selected' : ''}>${currY + 1}年</option></select>
+                <select id="edit-st-month" class="p-3 border border-slate-300 rounded-xl text-sm">${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${st.month === i + 1 ? 'selected' : ''}>${i + 1}月</option>`).join('')}</select>
               </div>
-              <div class="grid grid-cols-2 gap-2">
-                <select id="edit-st-type" class="p-2 border rounded-xl text-sm"><option value="expense" ${st.type === 'expense' ? 'selected' : ''}>支出</option><option value="income" ${st.type === 'income' ? 'selected' : ''}>収入</option></select>
-                <input type="text" id="edit-st-name" value="${escapeHTML(st.name)}" class="p-2 border rounded-xl text-sm" required>
+              <div class="grid grid-cols-2 gap-2.5">
+                <select id="edit-st-type" class="p-3 border border-slate-300 rounded-xl text-sm"><option value="expense" ${st.type === 'expense' ? 'selected' : ''}>支出</option><option value="income" ${st.type === 'income' ? 'selected' : ''}>収入</option></select>
+                <input type="text" id="edit-st-name" value="${escapeHTML(st.name)}" class="p-3 border border-slate-300 rounded-xl text-sm" required>
               </div>
-              <input type="number" id="edit-st-amount" value="${escapeHTML(st.amount)}" class="w-full p-2 border rounded-xl text-sm" required>
-              <input type="text" id="edit-st-memo" value="${escapeHTML(st.memo || '')}" class="w-full p-2 border rounded-xl text-sm" placeholder="メモ">
-              <div class="flex space-x-2"><button type="button" id="close-edit-st-btn" class="flex-1 bg-gray-200 py-2.5 rounded-xl font-bold text-xs">キャンセル</button><button type="submit" class="flex-1 bg-blue-600 text-white py-2.5 rounded-xl font-bold text-xs">保存</button></div>
+              <input type="number" id="edit-st-amount" value="${escapeHTML(st.amount)}" class="num w-full p-3 border border-slate-300 rounded-xl text-base font-bold" required>
+              <input type="text" id="edit-st-memo" value="${escapeHTML(st.memo || '')}" class="w-full p-3 border border-slate-300 rounded-xl text-sm" placeholder="メモ">
+              <div class="flex gap-2.5"><button type="button" id="close-edit-st-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm">キャンセル</button><button type="submit" class="flex-1 bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">保存</button></div>
             </form>
           </article>
         </div>`;
@@ -502,33 +615,33 @@ const renderModals = () => {
         .map((c) => `<option value="${c.id}">${escapeHTML(c.name)} に変更</option>`)
         .join('');
     html += `
-      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-        <article class="bg-white rounded-2xl p-5 w-full max-w-sm">
-          <h3 class="font-bold text-sm mb-3">カテゴリ削除</h3>
-          <select id="transfer-cat-select" class="w-full p-2.5 border rounded-xl text-sm mb-4">${options}</select>
-          <div class="flex space-x-2"><button id="close-cat-modal-btn" class="flex-1 bg-gray-200 py-2.5 rounded-xl font-bold text-xs">キャンセル</button><button id="exec-del-cat-btn" class="flex-1 bg-rose-500 text-white py-2.5 rounded-xl font-bold text-xs">削除</button></div>
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+        <article class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-4">
+          <h3 class="font-bold text-lg text-slate-900">カテゴリを削除</h3>
+          <select id="transfer-cat-select" class="w-full p-3 border border-slate-300 rounded-xl text-sm">${options}</select>
+          <div class="flex gap-2.5"><button id="close-cat-modal-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm">キャンセル</button><button id="exec-del-cat-btn" class="flex-1 bg-red-600 text-white py-3 rounded-xl font-bold text-sm">削除</button></div>
         </article>
       </div>`;
   }
 
   if (modalState.confirm.isOpen) {
     html += `
-      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-        <article class="bg-white rounded-2xl p-5 w-full max-w-sm">
-          <h3 class="font-bold text-sm mb-2">確認</h3>
-          <p class="text-xs text-gray-600 mb-4 leading-relaxed">${escapeHTML(modalState.confirm.message)}</p>
-          <div class="flex space-x-2"><button id="confirm-cancel-btn" class="flex-1 bg-gray-200 py-2.5 rounded-xl font-bold text-xs">キャンセル</button><button id="confirm-ok-btn" class="flex-1 bg-emerald-600 text-white py-2.5 rounded-xl font-bold text-xs">OK</button></div>
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+        <article class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-4">
+          <h3 class="font-bold text-lg text-slate-900">確認</h3>
+          <p class="text-sm text-slate-700 leading-relaxed">${escapeHTML(modalState.confirm.message)}</p>
+          <div class="flex gap-2.5"><button id="confirm-cancel-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm">キャンセル</button><button id="confirm-ok-btn" class="flex-1 bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">実行</button></div>
         </article>
       </div>`;
   }
 
   if (modalState.alert.isOpen) {
     html += `
-      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-        <article class="bg-white rounded-2xl p-5 w-full max-w-sm">
-          <h3 class="font-bold text-sm mb-2">お知らせ</h3>
-          <p class="text-xs text-gray-600 mb-4 leading-relaxed whitespace-pre-line">${escapeHTML(modalState.alert.message)}</p>
-          <button id="alert-ok-btn" class="w-full bg-emerald-600 text-white py-2.5 rounded-xl font-bold text-xs">OK</button>
+      <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
+        <article class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-4">
+          <h3 class="font-bold text-lg text-slate-900">お知らせ</h3>
+          <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-line">${escapeHTML(modalState.alert.message)}</p>
+          <button id="alert-ok-btn" class="w-full bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">閉じる</button>
         </article>
       </div>`;
   }
@@ -548,18 +661,18 @@ const updateView = () => {
     document.getElementById(`tab-${tab}`)?.classList.add('hidden');
   });
 
+  // Show Floating Quick-Add Button cleanly on Home & History
+  const fab = document.getElementById('fab-quick-add');
+  if (fab) {
+    if (activeTab === 'home' || activeTab === 'history') fab.classList.remove('hidden');
+    else fab.classList.add('hidden');
+  }
+
   const activeEl = document.getElementById(`tab-${activeTab}`);
   if (activeEl) {
     activeEl.classList.remove('hidden');
     if (activeTab === 'home') {
-      activeEl.innerHTML = renderHomeHTML({
-        appData,
-        summary,
-        currentTransactionType,
-        selectedVariableCategoryId,
-        quickSmallTreatFlag,
-        quickPaymentMethod
-      });
+      activeEl.innerHTML = renderHomeHTML({ summary });
     } else if (activeTab === 'ai') {
       activeEl.innerHTML = renderAiTabHTML({
         summary,
@@ -595,7 +708,6 @@ const updateView = () => {
         appData,
         currentUser,
         showMoMDiff,
-        showFixedForm,
         isGasSyncing
       });
     }
@@ -614,7 +726,7 @@ const runManualSync = async () => {
   try {
     const res = await triggerGasSync(appData, 'all');
     showAlert(
-      `同期が完了しました！\n・VISA明細新規取込: ${res.visaImported ?? 0}件\n・カレンダー予定同期: ${res.calendarSynced ?? 0}件`
+      `同期が完了しました。\nVISA明細 新規取込：${res.visaImported ?? 0}件\nカレンダー予定同期：${res.calendarSynced ?? 0}件`
     );
   } catch (err) {
     showAlert(err.message || '同期に失敗しました');
@@ -624,7 +736,7 @@ const runManualSync = async () => {
   }
 };
 
-// --- Global Click Listeners ---
+// --- Click Handlers ---
 document.body.addEventListener('click', async (e) => {
   if (e.target.closest('#login-btn')) {
     try { await loginWithGoogle(); } catch (err) { showAlert('ログインに失敗しました: ' + err.message); }
@@ -640,7 +752,61 @@ document.body.addEventListener('click', async (e) => {
 
   if (e.target.closest('#jump-to-ai-btn')) { activeTab = 'ai'; updateView(); return; }
 
-  // 3-mode Budget Toggle: base_salary -> goal -> configured
+  // Floating Quick-Add Bottom Sheet
+  if (e.target.closest('#fab-quick-add')) {
+    quickAddState.isOpen = true;
+    quickAddState.date = formatDate(new Date());
+    quickAddState.categoryId = null;
+    quickAddState.isSmallTreat = false;
+    renderModals();
+    setTimeout(() => document.getElementById('qa-amount')?.focus(), 80);
+    return;
+  }
+  if (e.target.closest('#close-quick-add-btn')) {
+    quickAddState.isOpen = false;
+    renderModals();
+    return;
+  }
+  const qaTypeBtn = e.target.closest('.qa-type-btn');
+  if (qaTypeBtn) {
+    quickAddState.type = qaTypeBtn.dataset.type;
+    quickAddState.categoryId = null;
+    renderModals();
+    return;
+  }
+  const qaCatBtn = e.target.closest('.qa-cat-btn');
+  if (qaCatBtn) {
+    quickAddState.categoryId = qaCatBtn.dataset.id;
+    document.querySelectorAll('.qa-cat-btn').forEach((btn) => {
+      const sel = String(btn.dataset.id) === String(quickAddState.categoryId);
+      btn.className = `qa-cat-btn min-h-[46px] px-2 py-2 rounded-xl text-sm font-bold border transition-colors truncate ${
+        sel
+          ? 'bg-[#0b6e4f] text-white border-[#0b6e4f] shadow-sm'
+          : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+      }`;
+    });
+    return;
+  }
+  if (e.target.closest('#qa-toggle-payment')) {
+    quickAddState.paymentMethod = quickAddState.paymentMethod === 'card' ? 'cash' : 'card';
+    const amt = document.getElementById('qa-amount')?.value || '';
+    const memo = document.getElementById('qa-memo')?.value || '';
+    renderModals();
+    if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
+    if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+    return;
+  }
+  if (e.target.closest('#qa-toggle-treat')) {
+    quickAddState.isSmallTreat = !quickAddState.isSmallTreat;
+    const amt = document.getElementById('qa-amount')?.value || '';
+    const memo = document.getElementById('qa-memo')?.value || '';
+    renderModals();
+    if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
+    if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+    return;
+  }
+
+  // Budget mode switch
   if (e.target.closest('#toggle-budget-mode-btn')) {
     const order = ['base_salary', 'goal', 'configured'];
     const idx = order.indexOf(appData.v2Settings.budgetMode);
@@ -650,16 +816,9 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  if (e.target.closest('#open-salary-modal-btn')) {
-    modalState.salary.isOpen = true;
-    renderModals();
-    return;
-  }
-  if (e.target.closest('#close-salary-modal-btn')) {
-    modalState.salary.isOpen = false;
-    renderModals();
-    return;
-  }
+  // Salary Modal
+  if (e.target.closest('#open-salary-modal-btn')) { modalState.salary.isOpen = true; renderModals(); return; }
+  if (e.target.closest('#close-salary-modal-btn')) { modalState.salary.isOpen = false; renderModals(); return; }
 
   const delSalaryBtn = e.target.closest('.del-salary-record-btn');
   if (delSalaryBtn) {
@@ -673,20 +832,14 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Yearly tab navigation
+  // Yearly navigation & Average cycle inclusion toggle
   const yearBtn = e.target.closest('.yearly-year-btn');
-  if (yearBtn) {
-    yearlyState.year += Number(yearBtn.dataset.delta || 0);
-    updateView();
-    return;
-  }
+  if (yearBtn) { yearlyState.year += Number(yearBtn.dataset.delta || 0); updateView(); return; }
+
   const subTabBtn = e.target.closest('.yearly-subtab-btn');
-  if (subTabBtn) {
-    yearlyState.subTab = subTabBtn.dataset.subtab;
-    updateView();
-    return;
-  }
-  const jumpHistoryBtn = e.target.closest('.jump-cycle-history-btn') || e.target.closest('.yearly-month-bar');
+  if (subTabBtn) { yearlyState.subTab = subTabBtn.dataset.subtab; updateView(); return; }
+
+  const jumpHistoryBtn = e.target.closest('.jump-cycle-history-btn');
   if (jumpHistoryBtn) {
     const y = Number(jumpHistoryBtn.dataset.year);
     const m = Number(jumpHistoryBtn.dataset.month);
@@ -695,6 +848,20 @@ document.body.addEventListener('click', async (e) => {
       activeTab = 'history';
       updateView();
     }
+    return;
+  }
+
+  const toggleAvgCycleBtn = e.target.closest('.toggle-avg-cycle-btn');
+  if (toggleAvgCycleBtn) {
+    const key = toggleAvgCycleBtn.dataset.cycleKey;
+    const currentlyIncluded = toggleAvgCycleBtn.dataset.included === '1';
+    const cfg = appData.v2Settings.averageConfig;
+    cfg.excludeCycles = (cfg.excludeCycles || []).filter((k) => k !== key);
+    cfg.includeCycles = (cfg.includeCycles || []).filter((k) => k !== key);
+    if (currentlyIncluded) cfg.excludeCycles.push(key);
+    else cfg.includeCycles.push(key);
+    await saveData();
+    updateView();
     return;
   }
 
@@ -720,24 +887,13 @@ document.body.addEventListener('click', async (e) => {
         }
       });
       if (added > 0) await saveData();
-      showAlert(`Todoistから ${added}件 の新規タスクを取り込みました！`);
+      showAlert(`Todoistから ${added}件の新規タスクを取り込みました。`);
     } catch (err) {
       showAlert(err.message || 'Todoistからの取得に失敗しました');
     } finally {
       isTodoistSyncing = false;
       updateView();
     }
-    return;
-  }
-
-  if (e.target.closest('#toggle-quick-small-treat')) {
-    quickSmallTreatFlag = !quickSmallTreatFlag;
-    updateView();
-    return;
-  }
-  if (e.target.closest('#toggle-quick-payment')) {
-    quickPaymentMethod = quickPaymentMethod === 'card' ? 'cash' : 'card';
-    updateView();
     return;
   }
 
@@ -767,7 +923,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Calendar toggle / edit
+  // Calendar events
   const toggleCalBtn = e.target.closest('.toggle-cal-include-btn');
   if (toggleCalBtn && currentUser) {
     const ev = calendarEvents.find((c) => String(c.id) === String(toggleCalBtn.dataset.id));
@@ -789,16 +945,13 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  if (e.target.closest('#quick-sync-gas-btn') || e.target.closest('#manual-gas-sync-btn')) {
-    runManualSync();
-    return;
-  }
+  if (e.target.closest('#quick-sync-gas-btn') || e.target.closest('#manual-gas-sync-btn')) { runManualSync(); return; }
   if (e.target.closest('#save-gas-url-btn')) {
     const url = document.getElementById('gas-url-input')?.value?.trim() || '';
     appData.v2Settings.gasWebAppUrl = url;
     setGasWebAppUrl(url);
     await saveData();
-    showAlert('GAS WebアプリURLを保存しました！');
+    showAlert('GAS WebアプリURLを保存しました。');
     updateView();
     return;
   }
@@ -846,7 +999,7 @@ document.body.addEventListener('click', async (e) => {
     aiState.question = qEl ? qEl.value.trim() : aiState.question;
     aiState.estimatedPrice = pEl ? pEl.value.trim() : aiState.estimatedPrice;
     if (!aiState.question && !aiState.imageBase64) {
-      aiState.errorMsg = '写真を撮るか、音声・テキストで買おうとしている物を教えてください。';
+      aiState.errorMsg = '写真を撮るか、音声・テキストで相談内容を入力してください。';
       updateView();
       return;
     }
@@ -876,7 +1029,7 @@ document.body.addEventListener('click', async (e) => {
   const resistBtn = e.target.closest('#ai-resist-btn');
   if (resistBtn && currentUser) {
     const amount = parseInt(resistBtn.dataset.amount, 10) || 400;
-    const itemName = resistBtn.dataset.item || '小さな贅沢';
+    const itemName = resistBtn.dataset.item || '購入見送り';
     await addResistanceDoc(currentUser.uid, {
       id: generateUUID(),
       date: formatDate(new Date()),
@@ -889,7 +1042,7 @@ document.body.addEventListener('click', async (e) => {
     aiState.estimatedPrice = '';
     aiState.imagePreviewUrl = '';
     aiState.imageBase64 = '';
-    showAlert(`ナイス判断！ ${formatCurrency(amount)} の小さな贅沢を撃退しました！\n-1万円目標に一歩前進です！`);
+    showAlert(`${formatCurrency(amount)} の購入見送りを記録しました。`);
     updateView();
     return;
   }
@@ -911,37 +1064,12 @@ document.body.addEventListener('click', async (e) => {
     });
     await saveData();
     aiState.result = null;
-    showAlert(`${formatCurrency(amount)} を「小さな贅沢」として記録しました。次回は撃退しよう！`);
+    showAlert(`${formatCurrency(amount)} を支出として記録しました。`);
     updateView();
     return;
   }
   const delResistBtn = e.target.closest('.del-resistance-btn');
-  if (delResistBtn && currentUser) {
-    await deleteResistanceDoc(currentUser.uid, delResistBtn.dataset.id);
-    return;
-  }
-
-  // Quick Entry chips & types
-  const typeBtn = e.target.closest('.transaction-type-btn');
-  if (typeBtn) { currentTransactionType = typeBtn.dataset.type; selectedVariableCategoryId = null; updateView(); return; }
-
-  const chipBtn = e.target.closest('.chip-btn');
-  if (chipBtn) {
-    selectedVariableCategoryId = chipBtn.dataset.id;
-    document.querySelectorAll('#category-chips .chip-btn').forEach((btn) => {
-      const isSelected = String(btn.dataset.id) === String(selectedVariableCategoryId);
-      btn.className = `chip-btn px-3.5 py-2 rounded-full text-xs font-bold transition-colors ${
-        isSelected
-          ? currentTransactionType === 'expense'
-            ? 'bg-slate-800 text-white shadow-md'
-            : 'bg-blue-600 text-white shadow-md'
-          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-      }`;
-    });
-    const hidden = document.getElementById('home-selected-category');
-    if (hidden) hidden.value = selectedVariableCategoryId;
-    return;
-  }
+  if (delResistBtn && currentUser) { await deleteResistanceDoc(currentUser.uid, delResistBtn.dataset.id); return; }
 
   // History / Export / Edit / Delete
   if (e.target.closest('#export-csv-btn')) { exportCycleCSV(getCurrentSummary(), getCategoryName); return; }
@@ -973,19 +1101,25 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Settings buttons
+  // Settings & CSV modal buttons
   if (e.target.closest('#save-budget-btn')) {
     appData.budget.monthly = Number(document.getElementById('budget-month-input')?.value) || 0;
     await saveData();
-    showAlert('基準予算を保存しました');
+    showAlert('基準予算を保存しました。');
     updateView();
     return;
   }
   if (e.target.closest('#trigger-csv-import-btn')) { document.getElementById('csv-file-input')?.click(); return; }
-  if (e.target.closest('#close-csv-modal')) { modalState.importCsv = { isOpen: false, items: [] }; renderModals(); return; }
+  if (e.target.closest('#close-csv-modal')) { modalState.importCsv = { isOpen: false, items: [], filter: 'new' }; renderModals(); return; }
+  const csvFilterBtn = e.target.closest('.csv-filter-btn');
+  if (csvFilterBtn) {
+    modalState.importCsv.filter = csvFilterBtn.dataset.filter;
+    renderModals();
+    return;
+  }
   if (e.target.closest('#exec-csv-import-btn')) {
     const selected = modalState.importCsv.items.filter((i) => i.selected);
-    if (!selected.length) { showAlert('登録する項目が選択されていません'); return; }
+    if (!selected.length) { showAlert('登録する項目が選択されていません。'); return; }
     selected.forEach((item) => {
       appData.expenses.push({
         id: generateUUID(),
@@ -999,8 +1133,8 @@ document.body.addEventListener('click', async (e) => {
       });
     });
     await saveData();
-    modalState.importCsv = { isOpen: false, items: [] };
-    showAlert(`${selected.length}件を登録しました！`);
+    modalState.importCsv = { isOpen: false, items: [], filter: 'new' };
+    showAlert(`${selected.length}件の明細を一括補完しました。`);
     updateView();
     return;
   }
@@ -1021,8 +1155,6 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  if (e.target.closest('#toggle-fixed-form-btn')) { showFixedForm = true; updateView(); return; }
-  if (e.target.closest('#cancel-fixed-form-btn')) { showFixedForm = false; updateView(); return; }
   const delFixed = e.target.closest('.del-fixed-btn');
   if (delFixed) {
     showConfirm('この固定費を削除しますか？', () => {
@@ -1057,31 +1189,33 @@ document.body.addEventListener('click', async (e) => {
   if (e.target.closest('#alert-ok-btn')) { modalState.alert = { isOpen: false, message: '' }; renderModals(); return; }
 });
 
-// --- Global Submit Listeners ---
+// --- Submit Handlers ---
 document.body.addEventListener('submit', async (e) => {
   e.preventDefault();
 
-  if (e.target.id === 'home-expense-form') {
-    const amount = parseInt(document.getElementById('home-amount').value, 10);
-    const memo = document.getElementById('home-memo').value.trim();
+  if (e.target.id === 'quick-add-form') {
+    const amount = parseInt(document.getElementById('qa-amount').value, 10);
+    const date = document.getElementById('qa-date').value || formatDate(new Date());
+    const memo = document.getElementById('qa-memo').value.trim();
     if (isNaN(amount) || amount <= 0) return;
-    if (!selectedVariableCategoryId) {
-      showAlert('カテゴリを選択してください');
+    if (!quickAddState.categoryId) {
+      showAlert('カテゴリを選択してください。');
       return;
     }
-    const category = appData.categories.find((c) => String(c.id) === String(selectedVariableCategoryId));
+    const category = appData.categories.find((c) => String(c.id) === String(quickAddState.categoryId));
     appData.expenses.push({
       id: generateUUID(),
-      date: formatDate(new Date()),
-      categoryId: category ? category.id : selectedVariableCategoryId,
+      date,
+      categoryId: category ? category.id : quickAddState.categoryId,
       amount,
-      type: category ? category.type : currentTransactionType,
-      paymentMethod: currentTransactionType === 'expense' ? quickPaymentMethod : 'cash',
+      type: category ? category.type : quickAddState.type,
+      paymentMethod: quickAddState.type === 'expense' ? quickAddState.paymentMethod : 'cash',
       memo,
-      ...(currentTransactionType === 'expense' && quickSmallTreatFlag ? { isSmallTreat: true } : {})
+      ...(quickAddState.type === 'expense' && quickAddState.isSmallTreat ? { isSmallTreat: true } : {})
     });
-    selectedVariableCategoryId = null;
-    quickSmallTreatFlag = false;
+    quickAddState.isOpen = false;
+    quickAddState.categoryId = null;
+    quickAddState.isSmallTreat = false;
     await saveData();
     updateView();
     return;
@@ -1106,7 +1240,7 @@ document.body.addEventListener('submit', async (e) => {
     modalState.salary.isOpen = false;
     await saveData();
     showAlert(
-      `${monthKey} の給料を記録しました！\n基本給: ${formatCurrency(baseNet)}\n残業・手当（聖域バッファ加算）: +${formatCurrency(overtimeNet + bonusNet)}`
+      `${monthKey} の給料を記録しました。\n基本給：${formatCurrency(baseNet)}\n残業・手当（隔離バッファ）：+${formatCurrency(overtimeNet + bonusNet)}`
     );
     updateView();
     return;
@@ -1119,7 +1253,7 @@ document.body.addEventListener('submit', async (e) => {
       overtimeBufferTarget: parseInt(document.getElementById('prof-buffer-target').value, 10) || 200000
     };
     await saveData();
-    showAlert('基本給オンリー防衛ラインを保存しました！');
+    showAlert('基本給オンリー防衛ラインを保存しました。');
     updateView();
     return;
   }
@@ -1203,7 +1337,6 @@ document.body.addEventListener('submit', async (e) => {
     const day = parseInt(document.getElementById('new-fixed-day').value, 10);
     if (!name || isNaN(amount) || isNaN(day)) return;
     appData.fixedCosts.push({ id: generateUUID(), name, amount, withdrawalDay: day });
-    showFixedForm = false;
     await saveData();
     updateView();
     return;
@@ -1243,7 +1376,6 @@ document.body.addEventListener('submit', async (e) => {
     return;
   }
 
-  // Todo Add + Auto-sync to Todoist via GAS!
   if (e.target.id === 'add-todo-form') {
     const text = document.getElementById('new-todo-text').value.trim();
     const dueString = document.getElementById('new-todo-due')?.value || '';
@@ -1272,7 +1404,7 @@ document.body.addEventListener('submit', async (e) => {
   }
 });
 
-// --- Global Change Listeners ---
+// --- Change Handlers ---
 document.body.addEventListener('change', async (e) => {
   if (e.target.id === 'ai-camera-input') {
     const file = e.target.files?.[0];
@@ -1313,17 +1445,19 @@ document.body.addEventListener('change', async (e) => {
   if (e.target.id === 'csv-file-input') {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.readAsText(file, 'Shift_JIS');
-    reader.onload = (evt) => {
+    try {
+      const text = await readCsvFileAutoEncoding(file);
       const summary = getCurrentSummary();
       modalState.importCsv = {
         isOpen: true,
-        items: parseVpassCsvText(evt.target.result, appData, summary.allExpenses)
+        items: parseVpassCsvText(text, appData, summary.allExpenses),
+        filter: 'new'
       };
       e.target.value = '';
       renderModals();
-    };
+    } catch (err) {
+      showAlert(err.message || 'CSVの読み込みに失敗しました');
+    }
     return;
   }
 
@@ -1346,7 +1480,6 @@ document.body.addEventListener('change', async (e) => {
     return;
   }
 
-  // Todo Complete -> Auto-close on Todoist too!
   if (e.target.classList.contains('todo-check')) {
     const id = e.target.dataset.id;
     const targetTodo = appData.todoList.find((t) => String(t.id) === String(id));
@@ -1366,7 +1499,7 @@ document.body.addEventListener('change', async (e) => {
   }
 });
 
-// --- Auth & Real-time Firestore Boot ---
+// --- Auth & Boot ---
 onAuthStateChanged(auth, async (user) => {
   const loginScreen = document.getElementById('login-screen');
   const appContainer = document.getElementById('app-container');
@@ -1378,7 +1511,7 @@ onAuthStateChanged(auth, async (user) => {
     if (!isAllowedUser(user)) {
       await logoutUser();
       if (loginError) {
-        loginError.textContent = 'このアカウントは許可されていません（専用UID以外のアクセスを拒否しました）';
+        loginError.textContent = 'このアカウントは許可されていません。';
         loginError.classList.remove('hidden');
       }
       return;
@@ -1410,13 +1543,11 @@ onAuthStateChanged(auth, async (user) => {
         console.error(`Firestore [${source}] error:`, err);
         if (source === 'main') {
           appContainer.innerHTML = `
-            <div class="flex flex-col items-center justify-center h-full bg-gray-50 p-6 text-center">
-              <i data-lucide="alert-triangle" class="w-12 h-12 text-rose-500 mb-3"></i>
-              <h2 class="text-lg font-bold text-gray-800 mb-2">データ読み込みエラー</h2>
-              <p class="text-xs text-gray-600 mb-5">データ破損を防ぐため安全停止しました。Firestoreルールまたは通信状況を確認してください。</p>
-              <button onclick="window.location.reload()" class="bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold">再読み込み</button>
+            <div class="flex flex-col items-center justify-center h-full bg-[#f3f5f8] p-6 text-center">
+              <h2 class="text-lg font-bold text-slate-900 mb-2">データの読み込みに失敗しました</h2>
+              <p class="text-sm text-slate-600 mb-6">データ破損を防ぐため停止しました。通信状況をご確認ください。</p>
+              <button onclick="window.location.reload()" class="bg-[#0b6e4f] text-white px-6 py-3 rounded-xl text-base font-bold">再読み込み</button>
             </div>`;
-          refreshIcons();
         }
       }
     });

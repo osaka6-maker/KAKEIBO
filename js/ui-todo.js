@@ -4,23 +4,21 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
   const todos = appData.todoList || [];
   const listHTML =
     todos.length === 0
-      ? `<li class="text-center text-gray-400 text-xs py-10">リストは空です。ここに追加するとTodoistへも自動反映されます。</li>`
+      ? `<li class="bg-white rounded-2xl p-8 text-center text-sm text-slate-500 border border-slate-200">リストは空です。追加するとTodoistへ自動反映されます。</li>`
       : todos
           .map(
             (todo) => `
-      <li id="todo-item-${escapeHTML(todo.id)}" class="todo-item flex items-center justify-between p-3 bg-white rounded-xl shadow-sm border border-gray-100 mb-2 gap-2" data-id="${escapeHTML(todo.id)}">
-        <div class="todo-drag-handle p-1.5 text-gray-400 cursor-grab touch-none -ml-1 shrink-0"><i data-lucide="grip-vertical" class="w-4 h-4 pointer-events-none"></i></div>
+      <li id="todo-item-${escapeHTML(todo.id)}" class="todo-item flex items-center justify-between p-4 bg-white rounded-2xl shadow-sm border border-slate-200 mb-2.5 gap-3" data-id="${escapeHTML(todo.id)}">
+        <div class="todo-drag-handle p-1 text-slate-400 cursor-grab touch-none shrink-0"><i data-lucide="grip-vertical" class="w-5 h-5 pointer-events-none"></i></div>
         <label class="flex items-center flex-1 cursor-pointer min-w-0">
-          <input type="checkbox" class="todo-check w-5 h-5 text-emerald-500 rounded border-gray-300 mr-3 shrink-0" data-id="${escapeHTML(todo.id)}">
+          <input type="checkbox" class="todo-check w-5 h-5 text-[#0b6e4f] rounded border-slate-300 mr-3.5 shrink-0" data-id="${escapeHTML(todo.id)}">
           <div class="min-w-0">
-            <span class="text-sm text-gray-800 font-bold block truncate">${escapeHTML(todo.text)}</span>
-            <div class="flex items-center gap-1.5 mt-0.5">
-              ${
-                todo.todoistId
-                  ? `<span class="text-[9px] font-bold bg-rose-50 text-rose-600 border border-rose-200 px-1.5 py-0.5 rounded">Todoist同期済</span>`
-                  : `<span class="text-[9px] font-bold bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">ローカルのみ</span>`
-              }
-              ${todo.dueString ? `<span class="text-[10px] text-gray-400">期限: ${escapeHTML(todo.dueString)}</span>` : ''}
+            <span class="text-[15px] text-slate-900 font-bold block truncate">${escapeHTML(todo.text)}</span>
+            <div class="flex items-center gap-2 mt-1">
+              <span class="text-xs font-medium ${todo.todoistId ? 'text-red-700 bg-red-50 border border-red-200' : 'text-slate-500 bg-slate-100'} px-2 py-0.5 rounded">
+                ${todo.todoistId ? 'Todoist同期済' : 'ローカルのみ'}
+              </span>
+              ${todo.dueString ? `<span class="text-xs text-slate-500">期限: ${escapeHTML(todo.dueString)}</span>` : ''}
             </div>
           </div>
         </label>
@@ -29,36 +27,29 @@ export const renderTodoHTML = ({ appData, gasConfigured, isTodoistSyncing }) => 
           .join('');
 
   return `
-    <div class="flex items-center justify-between mb-3 gap-2">
+    <div class="flex items-center justify-between gap-2">
       <div>
-        <h2 class="text-base font-extrabold text-gray-800">買い物・チェックリスト</h2>
-        <div class="text-[11px] font-bold ${gasConfigured ? 'text-rose-600' : 'text-gray-400'}">
-          ${gasConfigured ? '● Todoist 自動双方向連携 ON' : '○ GAS設定後にTodoist自動反映が有効になります'}
+        <h2 class="text-lg font-bold text-slate-900">買い物・タスクリスト</h2>
+        <div class="text-xs font-medium mt-0.5 ${gasConfigured ? 'text-emerald-700' : 'text-slate-500'}">
+          ${gasConfigured ? 'Todoist 自動双方向連携 有効' : 'GAS設定後にTodoist自動反映が有効になります'}
         </div>
       </div>
-      <button type="button" id="pull-todoist-btn" ${isTodoistSyncing ? 'disabled' : ''} class="shrink-0 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1 disabled:opacity-50">
-        <i data-lucide="refresh-cw" class="w-3.5 h-3.5 ${isTodoistSyncing ? 'animate-spin' : ''}"></i>
-        Todoist取得
+      <button type="button" id="pull-todoist-btn" ${isTodoistSyncing ? 'disabled' : ''} class="shrink-0 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 disabled:opacity-50">
+        <i data-lucide="refresh-cw" class="w-4 h-4 ${isTodoistSyncing ? 'animate-spin' : ''}"></i>
+        <span>Todoist取得</span>
       </button>
     </div>
 
-    <p class="text-[11px] text-gray-500 mb-3 leading-relaxed">
-      スーパーに行く前に「本当に買う物」だけ書いておくと、ついで買い防止＆Todoistにも即反映されます。完了チェックもTodoist側へ同期します。
-    </p>
-
-    <form id="add-todo-form" class="space-y-2 mb-5 bg-white p-3 rounded-2xl border border-gray-100 shadow-sm">
-      <div class="flex space-x-2">
-        <input type="text" id="new-todo-text" placeholder="買うもの・タスクを入力" class="flex-1 p-2.5 text-sm border border-gray-200 rounded-xl bg-gray-50 focus:outline-none focus:ring-2 focus:ring-emerald-500" required />
-        <button type="submit" class="bg-emerald-600 text-white px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-emerald-700 shadow-sm shrink-0">追加</button>
-      </div>
-      <div class="flex items-center gap-2 text-xs">
-        <span class="text-[11px] font-bold text-gray-500">Todoist期限:</span>
-        <select id="new-todo-due" class="p-1.5 border border-gray-200 rounded-lg bg-gray-50 text-xs font-bold text-gray-700">
-          <option value="">指定なし</option>
-          <option value="today">今日</option>
-          <option value="tomorrow">明日</option>
-          <option value="this weekend">今週末</option>
+    <form id="add-todo-form" class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+      <input type="text" id="new-todo-text" placeholder="買うもの・タスクを入力" class="w-full p-3.5 text-base border border-slate-300 rounded-xl bg-slate-50 focus:outline-none focus:ring-2 focus:ring-[#0b6e4f]" required />
+      <div class="flex items-center justify-between gap-3">
+        <select id="new-todo-due" class="p-2.5 border border-slate-300 rounded-xl bg-slate-50 text-sm font-medium text-slate-700 flex-1">
+          <option value="">期限なし</option>
+          <option value="today">期限：今日</option>
+          <option value="tomorrow">期限：明日</option>
+          <option value="this weekend">期限：今週末</option>
         </select>
+        <button type="submit" class="bg-[#0b6e4f] hover:bg-[#07503a] text-white px-6 py-2.5 rounded-xl text-base font-bold shrink-0">追加</button>
       </div>
     </form>
 

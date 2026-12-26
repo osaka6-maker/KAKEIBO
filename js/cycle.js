@@ -29,6 +29,12 @@ export const formatDate = (date) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+export const formatDateJapanese = (dateStr) => {
+  const d = parseLocalDate(dateStr);
+  const wdays = ['日', '月', '火', '水', '木', '金', '土'];
+  return `${d.getMonth() + 1}月${d.getDate()}日 (${wdays[d.getDay()]})`;
+};
+
 export const formatCurrency = (amount) => {
   const val = Math.round(Number(amount) || 0);
   return new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' }).format(val);
@@ -161,30 +167,120 @@ export const isSmallTreatExpense = (exp, categories = []) => {
   return SMALL_TREAT_KEYWORDS.some((kw) => text.includes(kw.toUpperCase()));
 };
 
-export const computeHistoricalVariableAverage = (allExpenses, currentCycle) => {
-  const currentKey = currentCycle.key;
+const computeMedian = (nums) => {
+  if (!nums.length) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+};
+
+/**
+ * Accurate Statistical Monthly & Category Average Engine
+ * - Always excludes the in-progress current cycle (never divides by partial current month)
+ * - Automatically excludes sparse/incomplete onboarding cycles (e.g., < 8 variable entries OR < 45% of median)
+ * - Supports explicit user overrides (manualExcludeCycles / manualIncludeCycles)
+ * - Uses the EXACT same denominator for total monthly average and every category average so sums always match
+ */
+export const computeHistoricalVariableAverage = (
+  allExpenses,
+  referenceCycle,
+  { manualExcludeCycles = [], manualIncludeCycles = [], yearFilter = null } = {}
+) => {
+  const realCurrentCycle = getCycle(new Date());
+  const cutoffKey = referenceCycle.key > realCurrentCycle.key ? realCurrentCycle.key : referenceCycle.key;
+  const excludeSet = new Set(manualExcludeCycles || []);
+  const includeSet = new Set(manualIncludeCycles || []);
+
   const byCycle = {};
 
   allExpenses.forEach((e) => {
     if (e.is_deleted || !e.date) return;
     if (e.type !== 'variable' && e.type !== 'expense') return;
     const c = getCycle(e.date);
-    if (c.key >= currentKey) return;
-    byCycle[c.key] = (byCycle[c.key] || 0) + (Number(e.amount) || 0);
+    if (yearFilter && c.year !== yearFilter) return;
+
+    if (!byCycle[c.key]) {
+      byCycle[c.key] = {
+        key: c.key,
+        year: c.year,
+        month: c.month,
+        label: c.label,
+        total: 0,
+        txCount: 0,
+        byCategory: {}
+      };
+    }
+    const amt = Number(e.amount) || 0;
+    byCycle[c.key].total += amt;
+    byCycle[c.key].txCount += 1;
+    const catKey = String(e.categoryId ?? 'unassigned');
+    byCycle[c.key].byCategory[catKey] = (byCycle[c.key].byCategory[catKey] || 0) + amt;
   });
 
-  const totals = Object.values(byCycle).filter((v) => v > 0);
-  const completedMonthsCount = totals.length;
-  const avgMonthlyVariable =
-    completedMonthsCount > 0
-      ? Math.round(totals.reduce((s, v) => s + v, 0) / completedMonthsCount)
-      : 0;
+  const allCycleList = Object.values(byCycle).sort((a, b) => a.key.localeCompare(b.key));
+  const completedCycles = allCycleList.filter((c) => c.key < cutoffKey && c.total > 0);
+  const inProgressCycles = allCycleList.filter((c) => c.key >= cutoffKey);
+
+  // Median of completed cycles to detect sparse/onboarding months accurately
+  const totalsForMedian = completedCycles.map((c) => c.total);
+  const medianTotal = computeMedian(totalsForMedian);
+  const canDetectOutliers = completedCycles.length >= 3;
+
+  const validCycles = [];
+  const excludedCycles = [];
+
+  completedCycles.forEach((c) => {
+    if (excludeSet.has(c.key)) {
+      excludedCycles.push({ ...c, reason: '手動除外', autoExcluded: false });
+      return;
+    }
+    if (includeSet.has(c.key)) {
+      validCycles.push({ ...c, autoExcluded: false });
+      return;
+    }
+    // Auto-detect incomplete early/sparse month: too few records OR far below typical monthly volume
+    const isSparseByCount = canDetectOutliers && c.txCount < 8;
+    const isSparseByAmount = canDetectOutliers && medianTotal > 0 && c.total < medianTotal * 0.45;
+    if (isSparseByCount || isSparseByAmount) {
+      const reason = isSparseByCount ? `記録不足 (${c.txCount}件)` : '金額が極端に少ない不完全月';
+      excludedCycles.push({ ...c, reason, autoExcluded: true });
+      return;
+    }
+    validCycles.push({ ...c, autoExcluded: false });
+  });
+
+  inProgressCycles.forEach((c) => {
+    excludedCycles.push({ ...c, reason: '進行中のため除外', autoExcluded: true, isInProgress: true });
+  });
+
+  // Fallback if every completed cycle got auto-excluded (very small dataset)
+  const effectiveValid = validCycles.length > 0 ? validCycles : completedCycles;
+  const completedMonthsCount = effectiveValid.length;
+
+  const sumTotal = effectiveValid.reduce((s, c) => s + c.total, 0);
+  const avgMonthlyVariable = completedMonthsCount > 0 ? Math.round(sumTotal / completedMonthsCount) : 0;
+
+  // Per-category averages over the EXACT SAME effectiveValid denominator
+  const categorySums = {};
+  effectiveValid.forEach((c) => {
+    Object.entries(c.byCategory).forEach(([catId, amt]) => {
+      categorySums[catId] = (categorySums[catId] || 0) + amt;
+    });
+  });
+
+  const categoryAvgMap = {};
+  Object.entries(categorySums).forEach(([catId, total]) => {
+    categoryAvgMap[catId] = completedMonthsCount > 0 ? Math.round(total / completedMonthsCount) : 0;
+  });
 
   return {
     avgMonthlyVariable,
     completedMonthsCount,
     targetMonthlyBudget:
       avgMonthlyVariable > 0 ? Math.max(0, avgMonthlyVariable - MONTHLY_REDUCTION_GOAL) : 0,
+    validCycles: effectiveValid,
+    excludedCycles,
+    categoryAvgMap,
     byCycle
   };
 };
@@ -290,10 +386,6 @@ export const computeSmallTreatsStats = (cycleExpenses = [], categories = [], tod
   };
 };
 
-/**
- * Base-Salary-Only Defense & Credit Card Shield (脱・残業代見込み買いシステム)
- * Ensures spending NEVER relies on uncertain next-month overtime pay.
- */
 export const computeBaseSalaryDefense = ({
   appData,
   cycleExpenses,
@@ -310,46 +402,40 @@ export const computeBaseSalaryDefense = ({
   const preemptiveSavings = Number(profile.preemptiveSavings) || 0;
   const overtimeBufferTarget = Number(profile.overtimeBufferTarget) || Math.max(100000, baseSalaryNet);
 
-  // Configured fixed costs baseline (use higher of configured fixedCosts or actual cycle fixed)
   const configuredFixedTotal = (appData?.fixedCosts || []).reduce((s, fc) => s + (Number(fc.amount) || 0), 0);
   const effectiveFixed = Math.max(configuredFixedTotal, fixedExpense);
 
-  // Maximum variable spending possible on ZERO overtime (基本給手取り − 固定費 − 先取り貯蓄)
   const baseSalaryLivingCap = Math.max(0, baseSalaryNet - effectiveFixed - preemptiveSavings);
-  // Hard zero-overtime ceiling without preemptive savings (残業ゼロで赤字にならない絶対防衛ライン)
   const zeroOvertimeHardCeiling = Math.max(0, baseSalaryNet - effectiveFixed);
 
-  // Credit card spending in this cycle (VISA auto-imported + card-tagged manual entries)
   const cardExpenses = cycleExpenses.filter(
     (e) => !e.is_deleted && e.type !== 'income' && (e.source === 'gmail_visa' || e.paymentMethod === 'card')
   );
   const cardSpentTotal = cardExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
-  // Total variable commitment including reserves & calendar
   const totalCommittedVariable = variableExpense + reservesRemaining + calendarUpcoming;
   const remainingBeforeOvertimeTrap = zeroOvertimeHardCeiling - totalCommittedVariable;
   const usagePctOfHardCeiling =
     zeroOvertimeHardCeiling > 0 ? Math.round((totalCommittedVariable / zeroOvertimeHardCeiling) * 100) : 0;
 
   let shieldStatus = 'safe';
-  let shieldLabel = '残業0でも支払OK';
-  let shieldMessage = `基本給（残業ゼロ）だけで翌月クレカ引き落としまで安全に払えます。`;
+  let shieldLabel = '基本給内';
+  let shieldMessage = '残業ゼロの基本給範囲内で翌月クレカ引き落としまで支払えます。';
 
   if (zeroOvertimeHardCeiling <= 0) {
     shieldStatus = 'unconfigured';
-    shieldLabel = '基本給を設定';
-    shieldMessage = '設定画面または年次タブで「基本給手取り（残業ゼロ時）」を入力すると防衛ラインが有効になります。';
+    shieldLabel = '未設定';
+    shieldMessage = '分析タブの「収入・固定費」から基本給手取りを設定してください。';
   } else if (remainingBeforeOvertimeTrap < 0) {
     shieldStatus = 'danger';
     shieldLabel = '見込み買い警報';
-    shieldMessage = `基本給ラインを ${formatCurrency(Math.abs(remainingBeforeOvertimeTrap))} 超過！「来月の残業代で払えるだろう」状態に入っています。`;
+    shieldMessage = `基本給ラインを ${formatCurrency(Math.abs(remainingBeforeOvertimeTrap))} 超過しています。`;
   } else if (totalCommittedVariable > baseSalaryLivingCap || usagePctOfHardCeiling >= 85) {
     shieldStatus = 'warn';
     shieldLabel = '残業頼み接近';
-    shieldMessage = `基本給ラインの ${usagePctOfHardCeiling}% を消化中。先取り貯蓄を守るため細かい買い物を止めましょう。`;
+    shieldMessage = `基本給防衛ラインの ${usagePctOfHardCeiling}% を消化中です。`;
   }
 
-  // Overtime Sanctuary Buffer (残業代を生活費に混ぜず貯蓄クッションとして隔離)
   const salaryRecords = Array.isArray(appData?.v2Settings?.salaryRecords) ? appData.v2Settings.salaryRecords : [];
   const totalOvertimeSaved = salaryRecords.reduce(
     (s, r) => s + (Number(r.overtimeNet) || 0) + (Number(r.bonusNet) || 0),
@@ -379,9 +465,6 @@ export const computeBaseSalaryDefense = ({
   };
 };
 
-/**
- * Master Cockpit Summary: Home Screen, Yearly View, AI Gatekeeper, and Pixel Widget
- */
 export const computeCockpitSummary = ({
   appData,
   autoExpenses = [],
@@ -404,7 +487,12 @@ export const computeCockpitSummary = ({
     .filter((e) => e.type === 'income')
     .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
-  const historical = computeHistoricalVariableAverage(allExpenses, cycle);
+  const avgConfig = appData?.v2Settings?.averageConfig || {};
+  const historical = computeHistoricalVariableAverage(allExpenses, cycle, {
+    manualExcludeCycles: avgConfig.excludeCycles || [],
+    manualIncludeCycles: avgConfig.includeCycles || []
+  });
+
   const configuredMonthly = Number(appData?.budget?.monthly) || 0;
 
   const reservesConfig = appData?.v2Settings?.monthlyReserves || [];
@@ -428,7 +516,6 @@ export const computeCockpitSummary = ({
     calendarUpcoming: calendar.inCycleTotal
   });
 
-  // 3 Budget Modes: 'base_salary' (基本給オンリー), 'goal' (-1万円目標), 'configured' (設定予算)
   const budgetMode = appData?.v2Settings?.budgetMode || 'base_salary';
   const goalBaseBudget =
     historical.avgMonthlyVariable > 0
@@ -442,7 +529,6 @@ export const computeCockpitSummary = ({
     activeBaseBudget = defense.baseSalaryLivingCap > 0 ? defense.baseSalaryLivingCap : goalBaseBudget;
   }
 
-  // NOTE: In 'base_salary' mode, extra variable income/overtime is NOT added to spending cap so you live strictly on base salary!
   const effectiveBudget = budgetMode === 'base_salary' ? activeBaseBudget : activeBaseBudget + totalIncome;
 
   const cycleResistances = (savedResistances || []).filter((r) => {
@@ -459,16 +545,16 @@ export const computeCockpitSummary = ({
 
   const ratio = effectiveBudget > 0 ? trueRemaining / effectiveBudget : 0;
   let status = 'good';
-  let statusMessage = '順調！基本給の範囲＆−1万円削減ペースを守れています。';
+  let statusMessage = '順調なペースです。この水準を維持しましょう。';
   if (trueRemaining < 0 || defense.shieldStatus === 'danger') {
     status = 'danger';
-    statusMessage = '安全枠を超過中！残業代当て込み＆コンビニつい買いを即ストップ。';
+    statusMessage = '安全枠を超過しています。コンビニ・ついで買いを控えてください。';
   } else if (ratio < 0.2 || dailyAllowance < 1000) {
     status = 'danger';
-    statusMessage = `残りわずか（1日あたり${formatCurrency(Math.max(0, dailyAllowance))}）。残業のお供は家で用意しよう。`;
+    statusMessage = `残りわずかです（1日あたり目安 ${formatCurrency(Math.max(0, dailyAllowance))}）。`;
   } else if (ratio < 0.45) {
     status = 'warn';
-    statusMessage = '折り返し注意ライン。確保枠と予定出費を守って進めよう。';
+    statusMessage = '折り返し注意ラインです。確保枠と予定出費を守って進めましょう。';
   }
 
   const projectedVariableEnd =
