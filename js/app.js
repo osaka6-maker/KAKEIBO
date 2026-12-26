@@ -435,8 +435,18 @@ const generateWidgetFeedToken = () => {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 };
 
-const syncPixelWidgetSummary = (summary, force = false) => {
-  if (!currentUser || !appData || !summary.daysInfo.isCurrentCycle) return;
+const getRealtimeCurrentCycleSummary = () =>
+  computeCockpitSummary({
+    appData,
+    autoExpenses,
+    calendarEvents,
+    savedResistances,
+    targetDate: new Date()
+  });
+
+const syncPixelWidgetSummary = async (summary, force = false) => {
+  if (!currentUser || !appData) return;
+  const targetSummary = summary?.daysInfo?.isCurrentCycle ? summary : getRealtimeCurrentCycleSummary();
   let tokenCreated = false;
   if (!appData.v2Settings.widgetFeedToken || String(appData.v2Settings.widgetFeedToken).length < 24) {
     appData.v2Settings.widgetFeedToken = generateWidgetFeedToken();
@@ -444,20 +454,21 @@ const syncPixelWidgetSummary = (summary, force = false) => {
   }
   const feedToken = appData.v2Settings.widgetFeedToken;
   const now = new Date();
-  const remainingInt = Math.round(summary.trueRemaining);
-  const dailyInt = Math.round(summary.dailyAllowance);
+  const remainingInt = Math.round(targetSummary.trueRemaining);
+  const dailyInt = Math.round(targetSummary.dailyAllowance);
+  const daysLeftInt = Math.max(0, Math.min(35, Math.round(Number(targetSummary.daysInfo.daysLeft) || 0)));
   const payload = {
-    cycleLabel: summary.cycle.label,
+    cycleLabel: targetSummary.cycle.label,
     remainingFree: remainingInt,
     dailyAllowance: dailyInt,
-    daysLeft: summary.daysInfo.daysLeft,
-    reservesRemaining: Math.round(summary.reserves.totalRemaining),
-    calendarUpcoming: Math.round(summary.calendar.inCycleTotal),
-    cardSpentTotal: Math.round(summary.defense.cardSpentTotal),
-    smallTreatsCount: summary.smallTreats.cycleCount,
-    smallTreatsTotal: Math.round(summary.smallTreats.cycleTotal),
-    savedThisMonth: Math.round(summary.savedResistedTotal),
-    status: summary.status,
+    daysLeft: daysLeftInt,
+    reservesRemaining: Math.round(targetSummary.reserves.totalRemaining),
+    calendarUpcoming: Math.round(targetSummary.calendar.inCycleTotal),
+    cardSpentTotal: Math.round(targetSummary.defense.cardSpentTotal),
+    smallTreatsCount: targetSummary.smallTreats.cycleCount,
+    smallTreatsTotal: Math.round(targetSummary.smallTreats.cycleTotal),
+    savedThisMonth: Math.round(targetSummary.savedResistedTotal),
+    status: targetSummary.status,
     updatedAt: `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   };
 
@@ -467,19 +478,19 @@ const syncPixelWidgetSummary = (summary, force = false) => {
   saveWidgetSummaryDoc(currentUser.uid, payload).catch(() => {});
 
   const feedPayload = {
-    cycleLabel: String(payload.cycleLabel || ''),
+    cycleLabel: String(payload.cycleLabel || '今月度'),
     remainingFree: remainingInt,
     remainingFreeText: remainingInt.toLocaleString('ja-JP'),
     dailyAllowance: dailyInt,
     dailyAllowanceText: dailyInt.toLocaleString('ja-JP'),
-    daysLeft: Number(payload.daysLeft) || 0,
+    daysLeft: daysLeftInt,
     status: payload.status,
     updatedAt: payload.updatedAt
   };
-  saveWidgetFeedDoc(currentUser.uid, feedToken, feedPayload).catch((err) => {
+  await saveWidgetFeedDoc(currentUser.uid, feedToken, feedPayload).catch((err) => {
     console.warn('Widget feed sync failed:', err?.message || err);
   });
-  if (tokenCreated) saveData();
+  if (tokenCreated) await saveData();
 };
 
 const renderHeaderHTML = (summary) => {
@@ -2125,15 +2136,17 @@ document.body.addEventListener('click', async (e) => {
 
   // Settings & CSV modal buttons
   if (e.target.closest('#copy-widget-feed-url-btn') && currentUser) {
+    await syncPixelWidgetSummary(getCurrentSummary(), true);
     const token = appData.v2Settings?.widgetFeedToken || '';
     const url = getWidgetFeedUrl(currentUser.uid, token);
     if (!url) {
-      showAlert('URLを生成中です。数秒後にもう一度お試しください。');
+      showAlert('URLを生成できませんでした。再読み込みしてお試しください。');
       return;
     }
+    updateView();
     try {
       await navigator.clipboard.writeText(url);
-      showAlert('KWGT用のウィジェットURLをコピーしました。\nKWGTのグローバル変数「url」にそのまま貼り付けて保存してください。');
+      showAlert('KWGT用のウィジェットURLをコピーしました（最新データも送信済）。\nKWGTのグローバル変数「url」にそのまま貼り付けて保存してください。');
     } catch {
       const inp = document.getElementById('widget-feed-url-input');
       if (inp) { inp.select(); document.execCommand?.('copy'); }
@@ -2150,7 +2163,7 @@ document.body.addEventListener('click', async (e) => {
       lastWidgetSyncHash = '';
       await saveData();
       if (oldToken) deleteWidgetFeedDoc(currentUser.uid, oldToken).catch(() => {});
-      syncPixelWidgetSummary(getCurrentSummary(), true);
+      await syncPixelWidgetSummary(getCurrentSummary(), true);
       updateView();
       showAlert('新しいウィジェットURLを発行しました。「URLをコピー」からKWGTへ設定してください。');
     });

@@ -102,6 +102,14 @@ export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyn
             <span>URLを再発行</span>
           </button>
         </div>
+        ${
+          widgetFeedUrl
+            ? `<a href="${escapeHTML(widgetFeedUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs font-medium text-[#0A6C3B] hover:underline">
+                <span>ブラウザでJSONの表示を確認する</span>
+                <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+              </a>`
+            : ''
+        }
       </div>
     </section>
 
