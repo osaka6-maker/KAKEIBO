@@ -30,7 +30,8 @@ export const renderHomeHTML = ({
   aiState,
   gasConfigured,
   calendarEvents = [],
-  getCategoryName
+  getCategoryName,
+  mocchiComment = null
 }) => {
   const {
     cycle,
@@ -86,8 +87,8 @@ export const renderHomeHTML = ({
   const last7Days = elapsedDays.slice(-7);
   const wdays = ['日', '月', '火', '水', '木', '金', '土'];
 
-  let mascotMood = status === 'danger' ? 'strict' : status === 'warn' ? 'thinking' : 'normal';
-  let mocchiLine = '';
+  let mascotMood = mocchiComment?.mood || (status === 'danger' ? 'strict' : status === 'warn' ? 'thinking' : 'normal');
+  let mocchiLine = mocchiComment?.text || '今日もムリなく1万円うかせていこう';
   if (isLoading) {
     mascotMood = 'thinking';
     mocchiLine = '予算と予定を見て考えてるよ…';
@@ -97,23 +98,6 @@ export const renderHomeHTML = ({
   } else if (result) {
     mascotMood = result.verdict === 'OK' ? 'happy' : 'strict';
     mocchiLine = result.headline;
-  } else if (trueRemaining < 0) {
-    mocchiLine = '予算オーバー中…今日はお財布しまおう';
-  } else if (calData.currentStreak >= 3) {
-    mascotMood = 'happy';
-    mocchiLine = `${calData.currentStreak}日連続ゼロ円！その調子だよ`;
-  } else if (status === 'danger') {
-    const nextEv = calendar.inCycleEvents?.[0];
-    mocchiLine = nextEv
-      ? `${nextEv.date.slice(5).replace('-', '/')}に${nextEv.title}があるよ。コンビニ我慢！`
-      : `1日${formatCurrency(Math.max(0, dailyAllowance))}ペース。コンビニ気をつけて`;
-  } else if (smallTreats.last7DaysCount >= 2) {
-    mocchiLine = `今週おやつ系が${smallTreats.last7DaysCount}回。ちょっと一息いれよ`;
-  } else if (calendar.inCycleEvents?.length > 0) {
-    const nextEv = calendar.inCycleEvents[0];
-    mocchiLine = `${nextEv.date.slice(5).replace('-', '/')}の${nextEv.title}に向けて温存しよ`;
-  } else {
-    mocchiLine = 'いいペースだよ。このまま1万円うかせよ';
   }
 
   const progressColor =
@@ -308,15 +292,15 @@ export const renderHomeHTML = ({
         </div>
       </div>
 
-      <!-- Mocchi + Crisp White Speech Bubble -->
-      <div class="mt-3.5 flex items-center gap-3">
-        <div class="mocchi-bubble flex-1 min-w-0 bg-white/95 rounded-2xl px-4 py-2.5 shadow-xs">
+      <!-- Floating Mocchi + Tappable Crisp White Speech Bubble -->
+      <button type="button" id="mocchi-refresh-comment-btn" class="mt-3.5 w-full flex items-center gap-3 text-left group focus:outline-none">
+        <div class="mocchi-bubble flex-1 min-w-0 bg-white/95 group-hover:bg-white rounded-2xl px-4 py-2.5 shadow-xs transition-colors">
           <p class="text-xs font-semibold leading-relaxed text-[#1F2937]">${escapeHTML(mocchiLine)}</p>
         </div>
-        <div class="shrink-0">
-          ${renderMascotSVG(mascotMood, 'w-14 h-16')}
+        <div class="shrink-0 transition-transform group-active:scale-90">
+          ${renderMascotSVG(mascotMood, 'w-16 h-[74px]')}
         </div>
-      </div>
+      </button>
 
       <!-- Thin Crisp Progress Bar -->
       <div class="mt-3.5 bg-black/20 rounded-full h-1.5 overflow-hidden">

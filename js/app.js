@@ -6,7 +6,9 @@ import {
 } from './config.js';
 import {
   buildAutoClassifySuggestions,
+  buildMocchiRemarkPool,
   computeCockpitSummary,
+  computeCycleCalendarData,
   escapeHTML,
   formatCurrency,
   formatDate,
@@ -14,7 +16,10 @@ import {
   getCategoryStyle,
   getCycle,
   getCycleFromYearMonth,
-  getPendingAutoReviews
+  getPendingAutoReviews,
+  isShoppingListTodo,
+  pickFreshMocchiRemark,
+  SHOPPING_TAG
 } from './cycle.js';
 import {
   addResistanceDoc,
@@ -90,6 +95,39 @@ let isSyncing = false;
 let isGasSyncing = false;
 let isTodoistSyncing = false;
 let lastWidgetSyncHash = '';
+let currentMocchiComment = null;
+
+const LAST_MOCCHI_LINE_KEY = 'kakeibo_last_mocchi_line';
+
+const refreshMocchiComment = (summaryOverride = null) => {
+  if (!appData) return;
+  const summary = summaryOverride || getCurrentSummary();
+  const calData = computeCycleCalendarData({
+    cycle: summary.cycle,
+    cycleExpenses: summary.cycleExpenses,
+    calendarEvents,
+    todayInput: new Date()
+  });
+  const pool = buildMocchiRemarkPool({
+    summary,
+    calData,
+    todoList: appData.todoList || [],
+    now: new Date()
+  });
+  let prev = currentMocchiComment?.text || '';
+  try {
+    prev = prev || localStorage.getItem(LAST_MOCCHI_LINE_KEY) || '';
+  } catch {
+    // Ignore storage errors
+  }
+  const picked = pickFreshMocchiRemark({ pool, previousLine: prev });
+  currentMocchiComment = picked;
+  try {
+    localStorage.setItem(LAST_MOCCHI_LINE_KEY, picked.text);
+  } catch {
+    // Ignore storage errors
+  }
+};
 
 const yearlyState = {
   year: new Date().getFullYear(),
@@ -1108,13 +1146,15 @@ const updateView = () => {
   if (activeEl) {
     activeEl.classList.remove('hidden');
     if (activeTab === 'home') {
+      if (!currentMocchiComment) refreshMocchiComment(summary);
       activeEl.innerHTML = renderHomeHTML({
         summary,
         pendingReviewCount: pending.length,
         aiState,
         gasConfigured: Boolean(getGasWebAppUrl(appData)),
         calendarEvents,
-        getCategoryName
+        getCategoryName,
+        mocchiComment: currentMocchiComment
       });
     } else if (activeTab === 'calendar') {
       activeEl.innerHTML = renderCalendarHTML({
@@ -1130,11 +1170,13 @@ const updateView = () => {
     } else if (activeTab === 'todo') {
       activeEl.innerHTML = renderTodoHTML({
         appData,
+        summary,
         gasConfigured: Boolean(getGasWebAppUrl(appData)),
         isTodoistSyncing
       });
       const todoContainer = document.getElementById('todo-list-container');
-      if (todoContainer && appData.todoList.length > 0 && window.Sortable) {
+      const shoppingCount = (appData.todoList || []).filter((t) => isShoppingListTodo(t)).length;
+      if (todoContainer && shoppingCount > 0 && window.Sortable) {
         new window.Sortable(todoContainer, {
           handle: '.todo-drag-handle',
           animation: 180,
@@ -1142,7 +1184,9 @@ const updateView = () => {
           delayOnTouchOnly: true,
           onEnd: () => {
             const ids = Array.from(todoContainer.children).map((el) => el.dataset.id);
-            appData.todoList = ids.map((id) => appData.todoList.find((t) => String(t.id) === String(id))).filter(Boolean);
+            const reordered = ids.map((id) => appData.todoList.find((t) => String(t.id) === String(id))).filter(Boolean);
+            const others = appData.todoList.filter((t) => !isShoppingListTodo(t));
+            appData.todoList = [...reordered, ...others];
             saveData();
           }
         });
@@ -1220,7 +1264,18 @@ document.body.addEventListener('click', async (e) => {
   if (e.target.closest('#logout-btn')) { showConfirm('ログアウトしますか？', () => logoutUser()); return; }
 
   const navBtn = e.target.closest('.nav-btn');
-  if (navBtn) { activeTab = navBtn.dataset.tab; updateView(); return; }
+  if (navBtn) {
+    activeTab = navBtn.dataset.tab;
+    if (activeTab === 'home') refreshMocchiComment();
+    updateView();
+    return;
+  }
+
+  if (e.target.closest('#mocchi-refresh-comment-btn')) {
+    refreshMocchiComment();
+    updateView();
+    return;
+  }
 
   // Calendar Day Selection & Quick-Add for Specific Day
   const calDayBtn = e.target.closest('.cal-day-btn');
@@ -1416,7 +1471,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Todoist Pull
+  // Todoist Pull (ONLY #買い物リスト labeled tasks)
   if (e.target.closest('#pull-todoist-btn')) {
     if (isTodoistSyncing) return;
     isTodoistSyncing = true;
@@ -1424,21 +1479,44 @@ document.body.addEventListener('click', async (e) => {
     try {
       const res = await todoistPullTasks(appData);
       const tasks = res.tasks || [];
+      const remoteIds = new Set(tasks.map((t) => String(t.id)));
       let added = 0;
+      let updated = false;
+
+      // Remove synced Todoist items that are no longer tagged #買い物リスト or were completed in Todoist
+      const beforeLen = appData.todoList.length;
+      appData.todoList = appData.todoList.filter((item) => {
+        if (!item.todoistId) return true;
+        return remoteIds.has(String(item.todoistId));
+      });
+      if (appData.todoList.length !== beforeLen) updated = true;
+
       tasks.forEach((t) => {
-        const exists = appData.todoList.some((x) => String(x.todoistId) === String(t.id) || x.text === t.content);
-        if (!exists) {
+        const existing = appData.todoList.find(
+          (x) => String(x.todoistId) === String(t.id) || (isShoppingListTodo(x) && x.text === t.content)
+        );
+        if (existing) {
+          existing.todoistId = String(t.id);
+          existing.tags = [SHOPPING_TAG];
+          if (t.dueString) existing.dueString = t.dueString;
+          updated = true;
+        } else {
           appData.todoList.push({
             id: generateUUID(),
             text: t.content,
             todoistId: String(t.id),
-            dueString: t.dueString || ''
+            dueString: t.dueString || '',
+            tags: [SHOPPING_TAG]
           });
           added++;
+          updated = true;
         }
       });
-      if (added > 0) await saveData();
-      showAlert(`Todoistから ${added}件の新規タスクを取り込みました。`);
+      if (updated) {
+        await saveData();
+        refreshMocchiComment();
+      }
+      showAlert(`Todoist（#${SHOPPING_TAG}）と同期しました。\n新規追加：${added}件 / 表示中：${appData.todoList.filter((x) => isShoppingListTodo(x)).length}件`);
     } catch (err) {
       showAlert(err.message || 'Todoistからの取得に失敗しました');
     } finally {
@@ -2111,14 +2189,21 @@ document.body.addEventListener('submit', async (e) => {
     const dueString = document.getElementById('new-todo-due')?.value || '';
     if (!text) return;
 
-    const newItem = { id: generateUUID(), text, dueString, todoistId: '' };
+    const newItem = {
+      id: generateUUID(),
+      text,
+      dueString,
+      todoistId: '',
+      tags: [SHOPPING_TAG]
+    };
     appData.todoList.push(newItem);
+    refreshMocchiComment();
     await saveData();
     updateView();
 
     if (getGasWebAppUrl(appData)) {
       try {
-        const res = await todoistAddTask(appData, { content: text, dueString });
+        const res = await todoistAddTask(appData, { content: text, dueString, labels: [SHOPPING_TAG] });
         if (res.todoistId) {
           const target = appData.todoList.find((t) => t.id === newItem.id);
           if (target) {
@@ -2354,5 +2439,13 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
+
+// Refresh Mocchi's comment whenever the user reopens/returns to the app
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && appData) {
+    refreshMocchiComment();
+    if (activeTab === 'home') updateView();
+  }
+});
 
 refreshIcons();

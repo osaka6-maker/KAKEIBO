@@ -963,3 +963,190 @@ export const buildAutoClassifySuggestions = ({
       };
     });
 };
+
+export const SHOPPING_TAG = '買い物リスト';
+
+export const isShoppingListTodo = (todo) => {
+  if (!todo) return false;
+  if (Array.isArray(todo.tags)) return todo.tags.includes(SHOPPING_TAG);
+  return false;
+};
+
+/**
+ * Cross-checks shopping list items against past expenses so Mocchi can warn about
+ * duplicate purchases ("〇〇は△月×日に□□で買ってるけど重複してない？") or question necessity.
+ */
+export const analyzeTodoAgainstHistory = (todoList = [], allExpenses = []) => {
+  const shoppingTodos = (todoList || []).filter((t) => t && t.text && isShoppingListTodo(t));
+  if (shoppingTodos.length === 0) return [];
+
+  const pastExpenses = (allExpenses || [])
+    .filter((e) => e && !e.is_deleted && e.type !== 'fixed' && e.type !== 'income' && e.date)
+    .sort((a, b) => parseLocalDate(b.date) - parseLocalDate(a.date));
+
+  const cleanLabel = (str) =>
+    String(str || '').replace(/\s*\(VISA自動\)\s*/g, '').replace(/／ＮＦＣ$/g, '').trim();
+
+  const insights = [];
+
+  shoppingTodos.forEach((todo) => {
+    const todoText = String(todo.text || '').trim();
+    const normTodo = normalizeMerchantKey(todoText);
+    if (!normTodo) return;
+
+    let bestExp = null;
+    let bestScore = 0;
+
+    for (const exp of pastExpenses) {
+      const expText = cleanLabel(exp.memo || exp.merchant || '');
+      const normExp = normalizeMerchantKey(expText);
+      if (normExp.length < 2) continue;
+
+      let score = 0;
+      if (normTodo === normExp) {
+        score = 1.0;
+      } else if (normTodo.length >= 2 && normExp.length >= 2 && (normExp.includes(normTodo) || normTodo.includes(normExp))) {
+        score = 0.85;
+      } else if (normTodo.length >= 3 && normExp.length >= 3) {
+        score = bigramSimilarity(normTodo, normExp);
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestExp = { exp, expText };
+        if (score >= 0.99) break;
+      }
+    }
+
+    if (bestExp && bestScore >= 0.42) {
+      const d = parseLocalDate(bestExp.exp.date);
+      const shopPart = bestExp.expText && bestExp.expText !== todoText ? `「${bestExp.expText.slice(0, 14)}」で` : '';
+      insights.push({
+        type: 'duplicate',
+        todoId: todo.id,
+        todoText,
+        matchDate: bestExp.exp.date,
+        matchShop: bestExp.expText,
+        matchAmount: Number(bestExp.exp.amount) || 0,
+        message: `「${todoText}」は${d.getMonth() + 1}月${d.getDate()}日に${shopPart}買ってるけど重複してない？`
+      });
+    } else {
+      insights.push({
+        type: 'question',
+        todoId: todo.id,
+        todoText,
+        message: `「${todoText}」って本当に今必要かな？1日寝かせてみない？`
+      });
+    }
+  });
+
+  return insights;
+};
+
+/**
+ * Builds a rich, varied pool of live situational remarks for Mocchi so every reload/open feels fresh.
+ */
+export const buildMocchiRemarkPool = ({ summary, calData, todoList = [], now = new Date() }) => {
+  const pool = [];
+  const {
+    daysInfo,
+    trueRemaining,
+    dailyAllowance,
+    status,
+    calendar,
+    smallTreats,
+    savedResistedTotal,
+    allExpenses
+  } = summary;
+
+  // 1. Shopping list duplicate & necessity checks (highest priority personal touch!)
+  const todoInsights = analyzeTodoAgainstHistory(todoList, allExpenses);
+  todoInsights.slice(0, 4).forEach((ins) => {
+    pool.push({
+      mood: ins.type === 'duplicate' ? 'strict' : 'thinking',
+      text: ins.message
+    });
+  });
+  const shoppingTodos = (todoList || []).filter((t) => t && t.text && isShoppingListTodo(t));
+  if (shoppingTodos.length >= 2) {
+    const pick = shoppingTodos[Math.floor(Math.random() * shoppingTodos.length)];
+    pool.push({
+      mood: 'thinking',
+      text: `買い物リストに${shoppingTodos.length}件あるよ。「${pick.text}」は本当に急ぎ？`
+    });
+  }
+
+  // 2. Budget & remaining balance lines
+  if (trueRemaining < 0) {
+    pool.push({ mood: 'strict', text: '予算オーバー中だよ…今日はお財布しまっておこう' });
+    pool.push({ mood: 'strict', text: `あと${daysInfo.daysLeft}日、ノーマネーデーを増やして巻き返そう！` });
+  } else if (status === 'danger') {
+    pool.push({ mood: 'strict', text: `1日${formatCurrency(Math.max(0, dailyAllowance))}ペース。コンビニだけ気をつけてね` });
+    pool.push({ mood: 'strict', text: `残り${daysInfo.daysLeft}日！小さな贅沢を1回見送るだけでかなり楽になるよ` });
+  } else {
+    pool.push({ mood: 'normal', text: `1日${formatCurrency(Math.max(0, dailyAllowance))}まで使えるよ。いいペース！` });
+    pool.push({ mood: 'happy', text: `残り${daysInfo.daysLeft}日、このまま月1万円うかせちゃおう` });
+  }
+
+  // 3. Calendar upcoming events
+  const upcoming = calendar?.inCycleEvents || [];
+  upcoming.slice(0, 2).forEach((ev) => {
+    const md = ev.date.slice(5).replace('-', '/');
+    pool.push({
+      mood: 'thinking',
+      text: `${md}に「${ev.title}」（${formatCurrency(ev.estimatedAmount)}見込）があるよ。今のうち温存しよ`
+    });
+  });
+
+  // 4. No-Spend Day streak
+  if (calData) {
+    if (calData.currentStreak >= 2) {
+      pool.push({ mood: 'happy', text: `${calData.currentStreak}日連続で支出ゼロ！すごいよ、この調子！` });
+    } else if (calData.noSpendCount >= 1) {
+      pool.push({ mood: 'normal', text: `今月すでにお金を使わなかった日が${calData.noSpendCount}日あるよ！` });
+    }
+  }
+
+  // 5. Small treats & saved resistances
+  if (smallTreats?.last7DaysCount >= 2) {
+    pool.push({
+      mood: 'strict',
+      text: `今週おやつ・コンビニ系が${smallTreats.last7DaysCount}回。今日はお茶だけで乗り切ろ`
+    });
+  }
+  if (savedResistedTotal > 0) {
+    pool.push({
+      mood: 'happy',
+      text: `今月すでに見送りで${formatCurrency(savedResistedTotal)}も守れてるよ！`
+    });
+  }
+
+  // 6. Time-of-day lifestyle nudges
+  const hour = now.getHours();
+  if (hour >= 15 && hour <= 21) {
+    pool.push({ mood: 'thinking', text: '現場おつかれさま！帰りのコンビニ、寄らずに帰れたら大勝利だよ' });
+    pool.push({ mood: 'normal', text: '残業のお供、買う前に一回だけ深呼吸してみよ' });
+  } else if (hour >= 6 && hour <= 11) {
+    pool.push({ mood: 'happy', text: 'おはよう！今日もノーマネーデー狙っていこう' });
+  } else if (hour >= 22 || hour <= 4) {
+    pool.push({ mood: 'strict', text: '夜のネット買いは危険だよ。カートに入れて明日もう一度見よ' });
+  } else {
+    pool.push({ mood: 'normal', text: 'スーパーのついで買いに気をつけてね。リストのものだけ！' });
+  }
+
+  // Deduplicate by text
+  const seen = new Set();
+  return pool.filter((item) => {
+    if (!item.text || seen.has(item.text)) return false;
+    seen.add(item.text);
+    return true;
+  });
+};
+
+export const pickFreshMocchiRemark = ({ pool = [], previousLine = '' }) => {
+  if (!pool.length) return { mood: 'normal', text: '今日もムリなく1万円うかせていこう' };
+  const fresh = pool.filter((item) => item.text !== previousLine);
+  const candidates = fresh.length > 0 ? fresh : pool;
+  const idx = Math.floor(Math.random() * candidates.length);
+  return candidates[idx];
+};
