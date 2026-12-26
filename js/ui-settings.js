@@ -1,8 +1,11 @@
 import { escapeHTML, formatCurrency } from './cycle.js';
 import { getGasWebAppUrl } from './config.js';
+import { getWidgetFeedUrl } from './firebase.js';
 
 export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyncing }) => {
   const gasUrl = getGasWebAppUrl(appData);
+  const widgetFeedToken = appData.v2Settings?.widgetFeedToken || '';
+  const widgetFeedUrl = currentUser ? getWidgetFeedUrl(currentUser.uid, widgetFeedToken) : '';
   const reserves = appData.v2Settings?.monthlyReserves || [];
 
   const renderCatChips = (cats) =>
@@ -74,6 +77,29 @@ export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyn
           <button type="button" id="manual-gas-sync-btn" ${isGasSyncing ? 'disabled' : ''} class="bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#111827] py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors">
             <i data-lucide="refresh-cw" class="w-4 h-4 ${isGasSyncing ? 'animate-spin' : ''}"></i>
             <span>${isGasSyncing ? '同期中...' : '今すぐ同期'}</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2.5 Pixel KWGT Direct Widget URL (Zero-Redirect Firestore JSON) -->
+    <section class="card-surface p-5 space-y-3.5">
+      <header class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-[#111827]">Pixel ウィジェット用 URL（KWGT）</h3>
+          <p class="text-xs text-[#6B7280] mt-0.5">リダイレクトなしの直接JSON（KWGTのグローバル変数「url」にそのまま貼れます）</p>
+        </div>
+      </header>
+      <div class="space-y-2.5">
+        <input type="text" id="widget-feed-url-input" readonly value="${escapeHTML(widgetFeedUrl)}" placeholder="同期すると自動発行されます" class="w-full p-3 rounded-2xl text-xs font-mono bg-[#F7F8FA] text-[#374151] select-all focus:outline-none" />
+        <div class="grid grid-cols-2 gap-2.5">
+          <button type="button" id="copy-widget-feed-url-btn" class="bg-[#0A6C3B] hover:bg-[#07532D] text-white py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors">
+            <i data-lucide="copy" class="w-4 h-4"></i>
+            <span>URLをコピー</span>
+          </button>
+          <button type="button" id="rotate-widget-feed-url-btn" class="bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#374151] py-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors">
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+            <span>URLを再発行</span>
           </button>
         </div>
       </div>

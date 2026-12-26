@@ -117,4 +117,19 @@ export const saveWidgetSummaryDoc = async (uid, summaryPayload) => {
   return setDoc(doc(db, 'users', uid, 'widgetSummary', 'current'), summaryPayload, { merge: true });
 };
 
+export const saveWidgetFeedDoc = async (uid, feedToken, feedPayload) => {
+  if (!feedToken || String(feedToken).length < 24) return;
+  return setDoc(doc(db, 'users', uid, 'widgetFeed', String(feedToken)), feedPayload);
+};
+
+export const deleteWidgetFeedDoc = async (uid, feedToken) => {
+  if (!feedToken) return;
+  return deleteDoc(doc(db, 'users', uid, 'widgetFeed', String(feedToken)));
+};
+
+export const getWidgetFeedUrl = (uid, feedToken) => {
+  if (!uid || !feedToken) return '';
+  return `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/users/${uid}/widgetFeed/${feedToken}`;
+};
+
 export { onAuthStateChanged, updateDoc };

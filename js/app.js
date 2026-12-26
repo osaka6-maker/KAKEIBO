@@ -25,11 +25,14 @@ import {
   addResistanceDoc,
   auth,
   deleteResistanceDoc,
+  deleteWidgetFeedDoc,
+  getWidgetFeedUrl,
   isAllowedUser,
   loginWithGoogle,
   logoutUser,
   onAuthStateChanged,
   saveMainDoc,
+  saveWidgetFeedDoc,
   saveWidgetSummaryDoc,
   subscribeUserData,
   updateAutoExpenseDoc,
@@ -422,13 +425,31 @@ const maybeOpenStartupVisaReview = () => {
   }
 };
 
-const syncPixelWidgetSummary = (summary) => {
-  if (!currentUser || !summary.daysInfo.isCurrentCycle) return;
+const generateWidgetFeedToken = () => {
+  const bytes = new Uint8Array(16);
+  if (window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+
+const syncPixelWidgetSummary = (summary, force = false) => {
+  if (!currentUser || !appData || !summary.daysInfo.isCurrentCycle) return;
+  let tokenCreated = false;
+  if (!appData.v2Settings.widgetFeedToken || String(appData.v2Settings.widgetFeedToken).length < 24) {
+    appData.v2Settings.widgetFeedToken = generateWidgetFeedToken();
+    tokenCreated = true;
+  }
+  const feedToken = appData.v2Settings.widgetFeedToken;
   const now = new Date();
+  const remainingInt = Math.round(summary.trueRemaining);
+  const dailyInt = Math.round(summary.dailyAllowance);
   const payload = {
     cycleLabel: summary.cycle.label,
-    remainingFree: Math.round(summary.trueRemaining),
-    dailyAllowance: Math.round(summary.dailyAllowance),
+    remainingFree: remainingInt,
+    dailyAllowance: dailyInt,
     daysLeft: summary.daysInfo.daysLeft,
     reservesRemaining: Math.round(summary.reserves.totalRemaining),
     calendarUpcoming: Math.round(summary.calendar.inCycleTotal),
@@ -440,10 +461,25 @@ const syncPixelWidgetSummary = (summary) => {
     updatedAt: `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   };
 
-  const hash = JSON.stringify({ ...payload, updatedAt: '' });
-  if (hash === lastWidgetSyncHash) return;
+  const hash = JSON.stringify({ ...payload, updatedAt: '', feedToken });
+  if (!force && !tokenCreated && hash === lastWidgetSyncHash) return;
   lastWidgetSyncHash = hash;
   saveWidgetSummaryDoc(currentUser.uid, payload).catch(() => {});
+
+  const feedPayload = {
+    cycleLabel: String(payload.cycleLabel || ''),
+    remainingFree: remainingInt,
+    remainingFreeText: remainingInt.toLocaleString('ja-JP'),
+    dailyAllowance: dailyInt,
+    dailyAllowanceText: dailyInt.toLocaleString('ja-JP'),
+    daysLeft: Number(payload.daysLeft) || 0,
+    status: payload.status,
+    updatedAt: payload.updatedAt
+  };
+  saveWidgetFeedDoc(currentUser.uid, feedToken, feedPayload).catch((err) => {
+    console.warn('Widget feed sync failed:', err?.message || err);
+  });
+  if (tokenCreated) saveData();
 };
 
 const renderHeaderHTML = (summary) => {
@@ -2088,6 +2124,39 @@ document.body.addEventListener('click', async (e) => {
   }
 
   // Settings & CSV modal buttons
+  if (e.target.closest('#copy-widget-feed-url-btn') && currentUser) {
+    const token = appData.v2Settings?.widgetFeedToken || '';
+    const url = getWidgetFeedUrl(currentUser.uid, token);
+    if (!url) {
+      showAlert('URLを生成中です。数秒後にもう一度お試しください。');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      showAlert('KWGT用のウィジェットURLをコピーしました。\nKWGTのグローバル変数「url」にそのまま貼り付けて保存してください。');
+    } catch {
+      const inp = document.getElementById('widget-feed-url-input');
+      if (inp) { inp.select(); document.execCommand?.('copy'); }
+      showAlert('URL欄を選択しました。コピーしてKWGTの「url」に貼り付けてください。');
+    }
+    return;
+  }
+
+  if (e.target.closest('#rotate-widget-feed-url-btn') && currentUser) {
+    showConfirm('ウィジェット用URLを新しく再発行しますか？（古いURLは使えなくなります）', async () => {
+      const oldToken = appData.v2Settings?.widgetFeedToken || '';
+      const newToken = generateWidgetFeedToken();
+      appData.v2Settings.widgetFeedToken = newToken;
+      lastWidgetSyncHash = '';
+      await saveData();
+      if (oldToken) deleteWidgetFeedDoc(currentUser.uid, oldToken).catch(() => {});
+      syncPixelWidgetSummary(getCurrentSummary(), true);
+      updateView();
+      showAlert('新しいウィジェットURLを発行しました。「URLをコピー」からKWGTへ設定してください。');
+    });
+    return;
+  }
+
   if (e.target.closest('#save-budget-btn')) {
     appData.budget.monthly = Number(document.getElementById('budget-month-input')?.value) || 0;
     await saveData();
