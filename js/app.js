@@ -11,7 +11,8 @@ import {
   formatDate,
   generateUUID,
   getCycle,
-  getCycleFromYearMonth
+  getCycleFromYearMonth,
+  getPendingAutoReviews
 } from './cycle.js';
 import {
   addResistanceDoc,
@@ -76,6 +77,7 @@ let appData = null;
 let autoExpenses = [];
 let calendarEvents = [];
 let savedResistances = [];
+let hasAutoPromptedVisaReview = false;
 
 let activeTab = window.location.hash === '#ai' ? 'ai' : 'home';
 let viewCycleDate = new Date();
@@ -102,6 +104,7 @@ const quickAddState = {
 
 const aiState = {
   question: '',
+  photoTag: '',
   estimatedPrice: '',
   imagePreviewUrl: '',
   imageBase64: '',
@@ -121,7 +124,9 @@ const modalState = {
   editSpecial: { isOpen: false, stId: null },
   deleteCat: { isOpen: false, catId: null },
   importCsv: { isOpen: false, items: [], filter: 'new' },
-  salary: { isOpen: false }
+  salary: { isOpen: false },
+  budgetMode: { isOpen: false },
+  visaReview: { isOpen: false, categoryDrafts: {} }
 };
 
 const refreshIcons = () => {
@@ -177,6 +182,9 @@ const sanitizeAppData = () => {
   }
   if (!appData.v2Settings.averageConfig) {
     appData.v2Settings.averageConfig = { excludeCycles: [], includeCycles: [] };
+  }
+  if (!appData.v2Settings.reviewedAutoExpenseIds) {
+    appData.v2Settings.reviewedAutoExpenseIds = {};
   }
   if (!appData.v2Settings.budgetMode) {
     appData.v2Settings.budgetMode = 'base_salary';
@@ -264,6 +272,29 @@ const getCurrentSummary = () => {
   });
 };
 
+const getPendingVisaStatus = () => {
+  if (!appData) return { pending: [], autoSkippedDuplicateCount: 0 };
+  return getPendingAutoReviews(
+    appData.expenses,
+    autoExpenses,
+    appData.v2Settings?.reviewedAutoExpenseIds || {}
+  );
+};
+
+const maybeOpenStartupVisaReview = () => {
+  if (hasAutoPromptedVisaReview || !appData || !autoExpenses.length) return;
+  const { pending } = getPendingVisaStatus();
+  if (pending.length > 0) {
+    hasAutoPromptedVisaReview = true;
+    modalState.visaReview.isOpen = true;
+    modalState.visaReview.categoryDrafts = {};
+    pending.forEach((p) => {
+      modalState.visaReview.categoryDrafts[p.id] = String(p.categoryId ?? 'unassigned');
+    });
+    renderModals();
+  }
+};
+
 const syncPixelWidgetSummary = (summary) => {
   if (!currentUser || !summary.daysInfo.isCurrentCycle) return;
   const now = new Date();
@@ -334,9 +365,9 @@ const renderHeaderHTML = (summary) => {
 const renderNavHTML = () => {
   const items = [
     { id: 'home', label: 'ホーム', icon: 'home' },
-    { id: 'ai', label: 'AI相談', icon: 'scan-line' },
+    { id: 'ai', label: 'まる相談', icon: 'message-circle' },
     { id: 'history', label: '明細', icon: 'list' },
-    { id: 'yearly', label: '分析', icon: 'bar-chart-3' },
+    { id: 'yearly', label: '分析', icon: 'trending-up' },
     { id: 'settings', label: '設定', icon: 'settings' }
   ];
   return items
@@ -351,6 +382,128 @@ const renderNavHTML = () => {
         </button>`;
     })
     .join('');
+};
+
+const renderBudgetModeSheetHTML = () => {
+  if (!modalState.budgetMode.isOpen || !appData) return '';
+  const summary = getCurrentSummary();
+  const currentMode = appData.v2Settings.budgetMode;
+
+  const modes = [
+    {
+      id: 'base_salary',
+      title: '基本給オンリー枠',
+      amount: summary.defense.baseSalaryLivingCap,
+      desc: `残業ゼロの基本給（${formatCurrency(summary.defense.baseSalaryNet)}）から固定費と先取り貯蓄を引いた上限。残業代を当てにしない暮らし向け。`
+    },
+    {
+      id: 'goal',
+      title: '月平均-1万円目標',
+      amount: summary.goalBaseBudget,
+      desc: `過去の有効な月平均（${formatCurrency(summary.historical.avgMonthlyVariable)}）から1万円引いた削減チャレンジ目標。`
+    },
+    {
+      id: 'configured',
+      title: '設定予算ベース',
+      amount: summary.configuredMonthly,
+      desc: '設定画面で自分が自由に決めた毎月の変動費予算をそのまま使います。'
+    }
+  ];
+
+  return `
+    <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-end justify-center z-50">
+      <article class="bg-white w-full max-w-md rounded-t-3xl p-5 pb-safe shadow-2xl space-y-4">
+        <header class="flex items-center justify-between">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">残高の計算基準をえらぶ</h3>
+            <p class="text-xs text-slate-500 mt-0.5">ホーム画面の「あと使える金額」の元になる上限です</p>
+          </div>
+          <button type="button" id="close-budget-mode-sheet-btn" class="p-2 text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </header>
+        <div class="space-y-2.5">
+          ${modes
+            .map((m) => {
+              const active = currentMode === m.id;
+              return `
+                <button type="button" class="select-budget-mode-btn w-full text-left p-4 rounded-2xl border-2 transition-colors ${
+                  active ? 'border-[#0b6e4f] bg-emerald-50/50' : 'border-slate-200 bg-white hover:bg-slate-50'
+                }" data-mode="${m.id}">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-base font-bold text-slate-900">${m.title}</span>
+                    <span class="num text-base font-bold ${active ? 'text-[#0b6e4f]' : 'text-slate-800'}">${formatCurrency(m.amount)}</span>
+                  </div>
+                  <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">${m.desc}</p>
+                </button>`;
+            })
+            .join('')}
+        </div>
+      </article>
+    </div>`;
+};
+
+const renderVisaReviewModalHTML = () => {
+  if (!modalState.visaReview.isOpen || !appData) return '';
+  const { pending, autoSkippedDuplicateCount } = getPendingVisaStatus();
+  if (pending.length === 0) return '';
+
+  const rowsHTML = pending
+    .map((item) => {
+      const selectedCat = modalState.visaReview.categoryDrafts[item.id] ?? String(item.categoryId ?? 'unassigned');
+      const catOptions =
+        `<option value="unassigned">未分類</option>` +
+        appData.categories
+          .filter((c) => c.type === 'variable')
+          .map(
+            (c) =>
+              `<option value="${c.id}" ${String(c.id) === String(selectedCat) ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
+          )
+          .join('');
+
+      return `
+        <article class="p-4 border-b border-slate-100 space-y-2.5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-xs text-slate-500 num">${escapeHTML(item.date)}</div>
+              <div class="text-[15px] font-bold text-slate-900 truncate mt-0.5">${escapeHTML(item.merchant || item.memo || 'VISA利用')}</div>
+            </div>
+            <span class="num text-base font-bold text-slate-900 shrink-0">${formatCurrency(item.amount)}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <select class="visa-review-cat-select flex-1 p-2.5 border border-slate-300 rounded-xl text-sm bg-slate-50 font-medium" data-id="${escapeHTML(item.id)}">
+              ${catOptions}
+            </select>
+            <button type="button" class="visa-review-confirm-one px-3.5 py-2.5 rounded-xl bg-[#0b6e4f] text-white text-xs font-bold shrink-0" data-id="${escapeHTML(item.id)}">確定</button>
+            <button type="button" class="visa-review-ignore-one px-3 py-2.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold shrink-0" data-id="${escapeHTML(item.id)}">手入力済</button>
+          </div>
+        </article>`;
+    })
+    .join('');
+
+  return `
+    <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-end sm:items-center justify-center z-50 sm:p-4">
+      <article class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[88dvh] overflow-hidden">
+        <header class="p-5 border-b border-slate-200 flex items-start justify-between gap-2 shrink-0">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">VISA自動取得の確認（${pending.length}件）</h3>
+            <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+              自動でカテゴリを振り分けました。合っていれば確定、すでに手入力済みなら「手入力済」を押してください。
+            </p>
+            ${
+              autoSkippedDuplicateCount > 0
+                ? `<p class="text-xs text-emerald-800 font-bold mt-1">同日同額の手入力と一致した ${autoSkippedDuplicateCount}件は二重計上防止のため自動除外済みです。</p>`
+                : ''
+            }
+          </div>
+          <button type="button" id="close-visa-review-btn" class="p-1.5 text-slate-400 hover:text-slate-700"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </header>
+        <div class="flex-1 overflow-y-auto">${rowsHTML}</div>
+        <footer class="p-4 border-t border-slate-200 pb-safe shrink-0 space-y-2">
+          <button type="button" id="visa-review-confirm-all-btn" class="w-full bg-[#0b6e4f] hover:bg-[#07503a] text-white font-bold py-3.5 rounded-xl text-base">
+            表示中の ${pending.length}件をこの分類で確定する
+          </button>
+        </footer>
+      </article>
+    </div>`;
 };
 
 const renderQuickAddSheetHTML = () => {
@@ -381,7 +534,6 @@ const renderQuickAddSheetHTML = () => {
         </header>
 
         <form id="quick-add-form" class="space-y-4">
-          <!-- Step 1: Expense / Income Toggle -->
           <div class="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
             <button type="button" class="qa-type-btn py-2.5 rounded-lg text-sm font-bold ${
               quickAddState.type === 'expense' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
@@ -391,19 +543,16 @@ const renderQuickAddSheetHTML = () => {
             }" data-type="income">収入</button>
           </div>
 
-          <!-- Step 2: Big Numeric Amount Input -->
           <div class="relative">
             <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-2xl font-bold">¥</span>
             <input type="number" id="qa-amount" inputmode="numeric" placeholder="0" class="num w-full pl-11 pr-4 py-4 bg-slate-50 border border-slate-300 rounded-2xl text-3xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0b6e4f]" required />
           </div>
 
-          <!-- Step 3: Spacious 3-Column Category Touch Grid -->
           <div>
             <div class="text-xs font-bold text-slate-500 mb-2">カテゴリを選択</div>
             <div class="grid grid-cols-3 gap-2">${catGridHTML}</div>
           </div>
 
-          <!-- Step 4: Payment & Small Treat Options + Date + Memo -->
           ${
             quickAddState.type === 'expense'
               ? `<div class="grid grid-cols-2 gap-2.5">
@@ -440,8 +589,9 @@ const renderModals = () => {
   let html = '';
 
   html += renderQuickAddSheetHTML();
+  html += renderBudgetModeSheetHTML();
+  html += renderVisaReviewModalHTML();
 
-  // Salary Split Modal
   if (modalState.salary.isOpen) {
     const now = new Date();
     const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -482,7 +632,6 @@ const renderModals = () => {
       </div>`;
   }
 
-  // Enhanced Vpass CSV Backfill Modal with Filter Chips
   if (modalState.importCsv.isOpen) {
     const filter = modalState.importCsv.filter || 'new';
     const allItems = modalState.importCsv.items;
@@ -560,7 +709,10 @@ const renderModals = () => {
       html += `
         <div role="dialog" aria-modal="true" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 p-4">
           <article class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
-            <h3 class="font-bold text-lg text-slate-900">記録を編集</h3>
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-lg text-slate-900">記録を編集</h3>
+              <button type="button" class="del-exp-btn text-xs font-bold text-red-600 bg-red-50 border border-red-200 px-3 py-1.5 rounded-lg" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(modalState.editExp.source)}">この記録を削除</button>
+            </div>
             <form id="edit-expense-form" class="space-y-3">
               <input type="hidden" id="edit-exp-id" value="${escapeHTML(exp.id)}">
               <input type="hidden" id="edit-exp-source" value="${escapeHTML(modalState.editExp.source)}">
@@ -653,6 +805,7 @@ const renderModals = () => {
 const updateView = () => {
   if (!appData) return;
   const summary = getCurrentSummary();
+  const { pending } = getPendingVisaStatus();
   syncPixelWidgetSummary(summary);
 
   document.getElementById('header').innerHTML = renderHeaderHTML(summary);
@@ -661,7 +814,6 @@ const updateView = () => {
     document.getElementById(`tab-${tab}`)?.classList.add('hidden');
   });
 
-  // Show Floating Quick-Add Button cleanly on Home & History
   const fab = document.getElementById('fab-quick-add');
   if (fab) {
     if (activeTab === 'home' || activeTab === 'history') fab.classList.remove('hidden');
@@ -672,7 +824,7 @@ const updateView = () => {
   if (activeEl) {
     activeEl.classList.remove('hidden');
     if (activeTab === 'home') {
-      activeEl.innerHTML = renderHomeHTML({ summary });
+      activeEl.innerHTML = renderHomeHTML({ summary, pendingReviewCount: pending.length });
     } else if (activeTab === 'ai') {
       activeEl.innerHTML = renderAiTabHTML({
         summary,
@@ -725,6 +877,7 @@ const runManualSync = async () => {
   updateView();
   try {
     const res = await triggerGasSync(appData, 'all');
+    hasAutoPromptedVisaReview = false;
     showAlert(
       `同期が完了しました。\nVISA明細 新規取込：${res.visaImported ?? 0}件\nカレンダー予定同期：${res.calendarSynced ?? 0}件`
     );
@@ -742,17 +895,86 @@ document.body.addEventListener('click', async (e) => {
     try { await loginWithGoogle(); } catch (err) { showAlert('ログインに失敗しました: ' + err.message); }
     return;
   }
-  if (e.target.closest('#logout-btn')) {
-    showConfirm('ログアウトしますか？', () => logoutUser());
-    return;
-  }
+  if (e.target.closest('#logout-btn')) { showConfirm('ログアウトしますか？', () => logoutUser()); return; }
 
   const navBtn = e.target.closest('.nav-btn');
   if (navBtn) { activeTab = navBtn.dataset.tab; updateView(); return; }
 
   if (e.target.closest('#jump-to-ai-btn')) { activeTab = 'ai'; updateView(); return; }
 
-  // Floating Quick-Add Bottom Sheet
+  // Budget Mode Explanation Bottom Sheet
+  if (e.target.closest('#open-budget-mode-sheet-btn')) {
+    modalState.budgetMode.isOpen = true;
+    renderModals();
+    return;
+  }
+  if (e.target.closest('#close-budget-mode-sheet-btn')) {
+    modalState.budgetMode.isOpen = false;
+    renderModals();
+    return;
+  }
+  const selModeBtn = e.target.closest('.select-budget-mode-btn');
+  if (selModeBtn) {
+    appData.v2Settings.budgetMode = selModeBtn.dataset.mode;
+    modalState.budgetMode.isOpen = false;
+    await saveData();
+    updateView();
+    return;
+  }
+
+  // VISA Startup Review Modal Actions
+  if (e.target.closest('#open-visa-review-btn')) {
+    const { pending } = getPendingVisaStatus();
+    modalState.visaReview.isOpen = true;
+    modalState.visaReview.categoryDrafts = {};
+    pending.forEach((p) => {
+      modalState.visaReview.categoryDrafts[p.id] = String(p.categoryId ?? 'unassigned');
+    });
+    renderModals();
+    return;
+  }
+  if (e.target.closest('#close-visa-review-btn')) {
+    modalState.visaReview.isOpen = false;
+    renderModals();
+    return;
+  }
+  const confirmOneBtn = e.target.closest('.visa-review-confirm-one');
+  if (confirmOneBtn && currentUser) {
+    const id = confirmOneBtn.dataset.id;
+    const catVal = modalState.visaReview.categoryDrafts[id] || 'unassigned';
+    const catParsed = catVal === 'unassigned' ? 'unassigned' : Number(catVal) || catVal;
+    await updateAutoExpenseDoc(currentUser.uid, id, { categoryId: catParsed });
+    appData.v2Settings.reviewedAutoExpenseIds[id] = 'confirmed';
+    await saveData();
+    if (getPendingVisaStatus().pending.length === 0) modalState.visaReview.isOpen = false;
+    updateView();
+    return;
+  }
+  const ignoreOneBtn = e.target.closest('.visa-review-ignore-one');
+  if (ignoreOneBtn && currentUser) {
+    const id = ignoreOneBtn.dataset.id;
+    await updateAutoExpenseDoc(currentUser.uid, id, { is_deleted: true });
+    appData.v2Settings.reviewedAutoExpenseIds[id] = 'ignored';
+    await saveData();
+    if (getPendingVisaStatus().pending.length === 0) modalState.visaReview.isOpen = false;
+    updateView();
+    return;
+  }
+  if (e.target.closest('#visa-review-confirm-all-btn') && currentUser) {
+    const { pending } = getPendingVisaStatus();
+    for (const item of pending) {
+      const catVal = modalState.visaReview.categoryDrafts[item.id] ?? String(item.categoryId ?? 'unassigned');
+      const catParsed = catVal === 'unassigned' ? 'unassigned' : Number(catVal) || catVal;
+      await updateAutoExpenseDoc(currentUser.uid, item.id, { categoryId: catParsed });
+      appData.v2Settings.reviewedAutoExpenseIds[item.id] = 'confirmed';
+    }
+    modalState.visaReview.isOpen = false;
+    await saveData();
+    updateView();
+    return;
+  }
+
+  // Quick-Add Bottom Sheet
   if (e.target.closest('#fab-quick-add')) {
     quickAddState.isOpen = true;
     quickAddState.date = formatDate(new Date());
@@ -762,18 +984,9 @@ document.body.addEventListener('click', async (e) => {
     setTimeout(() => document.getElementById('qa-amount')?.focus(), 80);
     return;
   }
-  if (e.target.closest('#close-quick-add-btn')) {
-    quickAddState.isOpen = false;
-    renderModals();
-    return;
-  }
+  if (e.target.closest('#close-quick-add-btn')) { quickAddState.isOpen = false; renderModals(); return; }
   const qaTypeBtn = e.target.closest('.qa-type-btn');
-  if (qaTypeBtn) {
-    quickAddState.type = qaTypeBtn.dataset.type;
-    quickAddState.categoryId = null;
-    renderModals();
-    return;
-  }
+  if (qaTypeBtn) { quickAddState.type = qaTypeBtn.dataset.type; quickAddState.categoryId = null; renderModals(); return; }
   const qaCatBtn = e.target.closest('.qa-cat-btn');
   if (qaCatBtn) {
     quickAddState.categoryId = qaCatBtn.dataset.id;
@@ -806,20 +1019,9 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Budget mode switch
-  if (e.target.closest('#toggle-budget-mode-btn')) {
-    const order = ['base_salary', 'goal', 'configured'];
-    const idx = order.indexOf(appData.v2Settings.budgetMode);
-    appData.v2Settings.budgetMode = order[(idx + 1) % order.length];
-    saveData();
-    updateView();
-    return;
-  }
-
   // Salary Modal
   if (e.target.closest('#open-salary-modal-btn')) { modalState.salary.isOpen = true; renderModals(); return; }
   if (e.target.closest('#close-salary-modal-btn')) { modalState.salary.isOpen = false; renderModals(); return; }
-
   const delSalaryBtn = e.target.closest('.del-salary-record-btn');
   if (delSalaryBtn) {
     showConfirm('この給料記録を削除しますか？', async () => {
@@ -832,13 +1034,11 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Yearly navigation & Average cycle inclusion toggle
+  // Yearly navigation & Average cycle toggle
   const yearBtn = e.target.closest('.yearly-year-btn');
   if (yearBtn) { yearlyState.year += Number(yearBtn.dataset.delta || 0); updateView(); return; }
-
   const subTabBtn = e.target.closest('.yearly-subtab-btn');
   if (subTabBtn) { yearlyState.subTab = subTabBtn.dataset.subtab; updateView(); return; }
-
   const jumpHistoryBtn = e.target.closest('.jump-cycle-history-btn');
   if (jumpHistoryBtn) {
     const y = Number(jumpHistoryBtn.dataset.year);
@@ -850,7 +1050,6 @@ document.body.addEventListener('click', async (e) => {
     }
     return;
   }
-
   const toggleAvgCycleBtn = e.target.closest('.toggle-avg-cycle-btn');
   if (toggleAvgCycleBtn) {
     const key = toggleAvgCycleBtn.dataset.cycleKey;
@@ -897,7 +1096,7 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Reserves toggle / delete
+  // Reserves & Calendar
   const toggleResBtn = e.target.closest('.toggle-reserve-done-btn');
   if (toggleResBtn) {
     const resId = toggleResBtn.dataset.id;
@@ -922,8 +1121,6 @@ document.body.addEventListener('click', async (e) => {
     });
     return;
   }
-
-  // Calendar events
   const toggleCalBtn = e.target.closest('.toggle-cal-include-btn');
   if (toggleCalBtn && currentUser) {
     const ev = calendarEvents.find((c) => String(c.id) === String(toggleCalBtn.dataset.id));
@@ -956,11 +1153,10 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // AI Gatekeeper
-  const presetBtn = e.target.closest('.ai-preset-btn');
-  if (presetBtn) {
-    aiState.question = presetBtn.dataset.text || '';
-    aiState.estimatedPrice = presetBtn.dataset.price || '';
+  // Mascot "まる" Consultation Controls
+  const photoTagBtn = e.target.closest('.ai-photo-tag-btn');
+  if (photoTagBtn) {
+    aiState.photoTag = aiState.photoTag === photoTagBtn.dataset.tag ? '' : photoTagBtn.dataset.tag;
     updateView();
     return;
   }
@@ -968,6 +1164,7 @@ document.body.addEventListener('click', async (e) => {
     aiState.imagePreviewUrl = '';
     aiState.imageBase64 = '';
     aiState.imageMimeType = '';
+    aiState.photoTag = '';
     updateView();
     return;
   }
@@ -999,7 +1196,12 @@ document.body.addEventListener('click', async (e) => {
     aiState.question = qEl ? qEl.value.trim() : aiState.question;
     aiState.estimatedPrice = pEl ? pEl.value.trim() : aiState.estimatedPrice;
     if (!aiState.question && !aiState.imageBase64) {
-      aiState.errorMsg = '写真を撮るか、音声・テキストで相談内容を入力してください。';
+      aiState.errorMsg = '写真を撮るか、声・テキストでまるに話しかけてね。';
+      updateView();
+      return;
+    }
+    if (aiState.imageBase64 && !aiState.photoTag && !aiState.question) {
+      aiState.errorMsg = '写真のすぐ下から状況タグを1つ選んでね。';
       updateView();
       return;
     }
@@ -1011,6 +1213,7 @@ document.body.addEventListener('click', async (e) => {
         appData,
         summary: getCurrentSummary(),
         question: aiState.question,
+        photoTag: aiState.photoTag,
         estimatedPrice: aiState.estimatedPrice,
         imageBase64: aiState.imageBase64,
         imageMimeType: aiState.imageMimeType
@@ -1018,7 +1221,7 @@ document.body.addEventListener('click', async (e) => {
       aiState.result = judgment;
       if (aiState.ttsEnabled && judgment.spokenSummary) speakJapanese(judgment.spokenSummary);
     } catch (err) {
-      aiState.errorMsg = err.message || 'AI判定中にエラーが発生しました';
+      aiState.errorMsg = err.message || 'まるへの相談中にエラーが発生しました';
     } finally {
       aiState.isLoading = false;
       updateView();
@@ -1039,10 +1242,11 @@ document.body.addEventListener('click', async (e) => {
     });
     aiState.result = null;
     aiState.question = '';
+    aiState.photoTag = '';
     aiState.estimatedPrice = '';
     aiState.imagePreviewUrl = '';
     aiState.imageBase64 = '';
-    showAlert(`${formatCurrency(amount)} の購入見送りを記録しました。`);
+    showAlert(`ナイス判断！ ${formatCurrency(amount)} の見送りを記録しました。`);
     updateView();
     return;
   }
@@ -1096,6 +1300,7 @@ document.body.addEventListener('click', async (e) => {
         );
         await saveData();
       }
+      modalState.editExp = { isOpen: false, expId: null, source: 'manual' };
       updateView();
     });
     return;
@@ -1112,11 +1317,7 @@ document.body.addEventListener('click', async (e) => {
   if (e.target.closest('#trigger-csv-import-btn')) { document.getElementById('csv-file-input')?.click(); return; }
   if (e.target.closest('#close-csv-modal')) { modalState.importCsv = { isOpen: false, items: [], filter: 'new' }; renderModals(); return; }
   const csvFilterBtn = e.target.closest('.csv-filter-btn');
-  if (csvFilterBtn) {
-    modalState.importCsv.filter = csvFilterBtn.dataset.filter;
-    renderModals();
-    return;
-  }
+  if (csvFilterBtn) { modalState.importCsv.filter = csvFilterBtn.dataset.filter; renderModals(); return; }
   if (e.target.closest('#exec-csv-import-btn')) {
     const selected = modalState.importCsv.items.filter((i) => i.selected);
     if (!selected.length) { showAlert('登録する項目が選択されていません。'); return; }
@@ -1198,10 +1399,7 @@ document.body.addEventListener('submit', async (e) => {
     const date = document.getElementById('qa-date').value || formatDate(new Date());
     const memo = document.getElementById('qa-memo').value.trim();
     if (isNaN(amount) || amount <= 0) return;
-    if (!quickAddState.categoryId) {
-      showAlert('カテゴリを選択してください。');
-      return;
-    }
+    if (!quickAddState.categoryId) { showAlert('カテゴリを選択してください。'); return; }
     const category = appData.categories.find((c) => String(c.id) === String(quickAddState.categoryId));
     appData.expenses.push({
       id: generateUUID(),
@@ -1406,6 +1604,11 @@ document.body.addEventListener('submit', async (e) => {
 
 // --- Change Handlers ---
 document.body.addEventListener('change', async (e) => {
+  if (e.target.classList.contains('visa-review-cat-select')) {
+    modalState.visaReview.categoryDrafts[e.target.dataset.id] = e.target.value;
+    return;
+  }
+
   if (e.target.id === 'ai-camera-input') {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1529,6 +1732,7 @@ onAuthStateChanged(auth, async (user) => {
           sanitizeAppData();
           checkAutoFixedCosts();
           updateView();
+          maybeOpenStartupVisaReview();
         } else {
           appData = JSON.parse(JSON.stringify(initialData));
           sanitizeAppData();
@@ -1536,7 +1740,13 @@ onAuthStateChanged(auth, async (user) => {
           showAlert('データが見つかりません。誤上書きを防ぐため自動保存を停止しています。');
         }
       },
-      onAutoExpenses: (items) => { autoExpenses = items; if (appData) updateView(); },
+      onAutoExpenses: (items) => {
+        autoExpenses = items;
+        if (appData) {
+          updateView();
+          maybeOpenStartupVisaReview();
+        }
+      },
       onCalendarEvents: (items) => { calendarEvents = items; if (appData) updateView(); },
       onSavedResistances: (items) => { savedResistances = items; if (appData) updateView(); },
       onError: (source, err) => {
@@ -1557,6 +1767,7 @@ onAuthStateChanged(auth, async (user) => {
     autoExpenses = [];
     calendarEvents = [];
     savedResistances = [];
+    hasAutoPromptedVisaReview = false;
     loginScreen.classList.remove('hidden');
     appContainer.classList.add('hidden');
     refreshIcons();

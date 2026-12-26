@@ -63,70 +63,144 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
       ? `${yearAvgStats.validCycles.map((c) => `${c.month}月`).join('・')}（${yearAvgStats.validCycles.length}ヶ月）`
       : '集計対象月なし';
 
-  // --- Sub-tab 1: Monthly Trend (Readable Horizontal Financial Bars) ---
+  // --- Sub-tab 1: Monthly Trend (Crisp Responsive SVG Line Chart + Month List) ---
   const renderTrendSubTab = () => {
-    const activeMonths = monthsData
-      .filter((m) => m.variable > 0 || m.fixed > 0)
-      .reverse();
+    const activeMonths = monthsData.filter((m) => m.variable > 0 || m.fixed > 0);
+    const plotted = activeMonths.map((m) => ({
+      ...m,
+      val: includeFixedCostsInChart ? m.variable + m.fixed : m.variable,
+      excluded: excludedMap.get(m.key)
+    }));
 
-    const maxBarVal = Math.max(
-      10000,
-      ...activeMonths.map((m) => (includeFixedCostsInChart ? m.variable + m.fixed : m.variable))
-    );
+    const avgVal = includeFixedCostsInChart
+      ? yearAvgStats.avgMonthlyVariable + defense.effectiveFixed
+      : yearAvgStats.avgMonthlyVariable;
+    const goalVal = Math.max(0, avgVal - MONTHLY_REDUCTION_GOAL);
 
-    const rowsHTML = activeMonths.length
-      ? activeMonths
-          .map((m) => {
-            const val = includeFixedCostsInChart ? m.variable + m.fixed : m.variable;
-            const widthPct = Math.max(4, Math.round((val / maxBarVal) * 100));
-            const ex = excludedMap.get(m.key);
-            const beatGoal = !ex && yearAvgStats.targetMonthlyBudget > 0 && m.variable <= yearAvgStats.targetMonthlyBudget;
-            const overAvg = !ex && yearAvgStats.avgMonthlyVariable > 0 && m.variable > yearAvgStats.avgMonthlyVariable;
-            const barColor = ex ? 'bg-slate-300' : beatGoal ? 'bg-[#0b6e4f]' : overAvg ? 'bg-red-500' : 'bg-slate-700';
+    let lineChartSVG = '';
+    if (plotted.length >= 2) {
+      const W = 340;
+      const H = 210;
+      const padL = 42;
+      const padR = 18;
+      const padT = 26;
+      const padB = 30;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
 
-            return `
-              <button type="button" class="jump-cycle-history-btn w-full text-left py-3.5 border-b border-slate-100 last:border-0 hover:bg-slate-50 transition-colors" data-year="${targetYear}" data-month="${m.month}">
-                <div class="flex items-center justify-between gap-2 mb-1.5">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="text-[15px] font-bold text-slate-900">${m.month}月度</span>
-                    ${
-                      ex
-                        ? `<span class="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">${escapeHTML(ex.reason)}</span>`
-                        : beatGoal
-                          ? `<span class="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">-1万円達成</span>`
-                          : ''
-                    }
-                  </div>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <span class="num text-base font-bold text-slate-900">${formatCurrency(val)}</span>
-                    <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                  </div>
-                </div>
-                <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div class="h-full ${barColor} rounded-full" style="width: ${widthPct}%"></div>
-                </div>
-                <div class="flex justify-between text-xs text-slate-500 mt-1.5">
-                  <span>変動 ${formatCurrency(m.variable)}（${m.txCount}件）</span>
-                  <span>固定 ${formatCurrency(m.fixed)}</span>
-                </div>
-              </button>`;
-          })
-          .join('')
-      : `<div class="py-8 text-center text-sm text-slate-500">${targetYear}年の支出データはまだありません</div>`;
+      const vals = plotted.map((p) => p.val);
+      const maxY = Math.max(10000, ...vals, avgVal) * 1.12;
+      const minY = 0;
+
+      const xFor = (i) =>
+        plotted.length === 1 ? padL + plotW / 2 : padL + (i / (plotted.length - 1)) * plotW;
+      const yFor = (v) => padT + plotH - ((v - minY) / (maxY - minY)) * plotH;
+
+      const pts = plotted.map((p, i) => ({ ...p, x: xFor(i), y: yFor(p.val) }));
+      const polylineStr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+      const areaStr = `${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ${polylineStr} ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)}`;
+
+      // Y-axis ticks (3 clean horizontal guide lines)
+      const yTicks = [0, Math.round(maxY / 2 / 10000) * 10000, Math.round((maxY * 0.9) / 10000) * 10000];
+      const gridLinesSVG = yTicks
+        .map((tv) => {
+          const y = yFor(tv);
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/>
+            <text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#64748b">${tv === 0 ? '0' : `${Math.round(tv / 10000)}万`}</text>
+          `;
+        })
+        .join('');
+
+      const refLinesSVG =
+        avgVal > 0
+          ? `
+            <line x1="${padL}" y1="${yFor(avgVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(avgVal).toFixed(1)}" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 3"/>
+            <text x="${W - padR}" y="${(yFor(avgVal) - 5).toFixed(1)}" text-anchor="end" font-size="11" font-weight="700" fill="#475569">平均 ${(avgVal / 10000).toFixed(1)}万</text>
+            <line x1="${padL}" y1="${yFor(goalVal).toFixed(1)}" x2="${W - padR}" y2="${yFor(goalVal).toFixed(1)}" stroke="#0b6e4f" stroke-width="1.6" stroke-dasharray="5 3"/>
+            <text x="${padL + 4}" y="${(yFor(goalVal) - 5).toFixed(1)}" text-anchor="start" font-size="11" font-weight="700" fill="#0b6e4f">目標 ${(goalVal / 10000).toFixed(1)}万</text>
+          `
+          : '';
+
+      const dotsSVG = pts
+        .map((p) => {
+          const fill = p.excluded ? '#94a3b8' : p.val <= goalVal && avgVal > 0 ? '#0b6e4f' : '#0f172a';
+          const shortVal = p.val >= 10000 ? `${(p.val / 10000).toFixed(1)}万` : `${Math.round(p.val / 1000)}千`;
+          return `
+            <g class="jump-cycle-history-btn cursor-pointer" data-year="${targetYear}" data-month="${p.month}">
+              <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="5" fill="${fill}" stroke="#ffffff" stroke-width="2"/>
+              <text x="${p.x.toFixed(1)}" y="${(p.y - 10).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">${shortVal}</text>
+              <text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="12" font-weight="700" fill="#475569">${p.month}月</text>
+            </g>
+          `;
+        })
+        .join('');
+
+      lineChartSVG = `
+        <div class="pt-2">
+          <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto overflow-visible" role="img" aria-label="${targetYear}年の月別支出折れ線グラフ">
+            <defs>
+              <linearGradient id="lineAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#0b6e4f" stop-opacity="0.16"/>
+                <stop offset="100%" stop-color="#0b6e4f" stop-opacity="0.01"/>
+              </linearGradient>
+            </defs>
+            ${gridLinesSVG}
+            <polygon points="${areaStr}" fill="url(#lineAreaGrad)"/>
+            <polyline points="${polylineStr}" fill="none" stroke="#0f172a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            ${refLinesSVG}
+            ${dotsSVG}
+          </svg>
+        </div>
+      `;
+    } else if (plotted.length === 1) {
+      lineChartSVG = `<div class="py-6 text-center text-sm text-slate-500">2ヶ月以上のデータが揃うと折れ線グラフが表示されます</div>`;
+    } else {
+      lineChartSVG = `<div class="py-8 text-center text-sm text-slate-500">${targetYear}年の支出データはまだありません</div>`;
+    }
+
+    const rowsHTML = plotted
+      .slice()
+      .reverse()
+      .map((m) => {
+        const beatGoal = !m.excluded && yearAvgStats.targetMonthlyBudget > 0 && m.variable <= yearAvgStats.targetMonthlyBudget;
+        return `
+          <button type="button" class="jump-cycle-history-btn w-full text-left py-3.5 border-b border-slate-100 last:border-0 hover:bg-slate-50 flex items-center justify-between gap-3" data-year="${targetYear}" data-month="${m.month}">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="text-[15px] font-bold text-slate-900">${m.month}月度</span>
+                ${
+                  m.excluded
+                    ? `<span class="text-xs text-slate-500 bg-slate-100 px-2 py-0.5 rounded">${escapeHTML(m.excluded.reason)}</span>`
+                    : beatGoal
+                      ? `<span class="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">-1万円達成</span>`
+                      : ''
+                }
+              </div>
+              <div class="text-xs text-slate-500 mt-0.5 num">変動 ${formatCurrency(m.variable)} · 固定 ${formatCurrency(m.fixed)}</div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="num text-base font-bold text-slate-900">${formatCurrency(m.val)}</span>
+              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+            </div>
+          </button>`;
+      })
+      .join('');
 
     return `
-      <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
-        <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+      <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+        <div class="flex items-center justify-between pb-2 border-b border-slate-100">
           <div>
-            <h3 class="text-base font-bold text-slate-900">月別の支出推移</h3>
-            <p class="text-xs text-slate-500 mt-0.5">行をタップすると明細へ移動します</p>
+            <h3 class="text-base font-bold text-slate-900">月別支出の折れ線推移</h3>
+            <p class="text-xs text-slate-500 mt-0.5">点または月をタップすると明細へ移動します</p>
           </div>
-          <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer">
+          <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer shrink-0">
             <input type="checkbox" id="toggle-fixed-chart" class="w-4 h-4 rounded text-[#0b6e4f]" ${includeFixedCostsInChart ? 'checked' : ''}>
-            <span>固定費を含む</span>
+            <span>固定費込</span>
           </label>
         </div>
-        <div>${rowsHTML}</div>
+        ${lineChartSVG}
+        <div class="pt-2 border-t border-slate-100">${rowsHTML}</div>
       </section>
     `;
   };

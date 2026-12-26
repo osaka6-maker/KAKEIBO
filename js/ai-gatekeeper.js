@@ -208,15 +208,28 @@ const postToGas = async (appData, payload) => {
   return result;
 };
 
-export const askAiGatekeeper = async ({ appData, summary, question, estimatedPrice, imageBase64, imageMimeType }) => {
+export const askAiGatekeeper = async ({
+  appData,
+  summary,
+  question,
+  photoTag,
+  estimatedPrice,
+  imageBase64,
+  imageMimeType
+}) => {
   const context = buildAiContext(summary);
   if (!getGasWebAppUrl(appData)) {
-    return buildLocalCriticalFallback({ question, estimatedPrice, context });
+    return buildLocalCriticalFallback({
+      question: photoTag ? `[${photoTag}] ${question}` : question,
+      estimatedPrice,
+      context
+    });
   }
 
   const result = await postToGas(appData, {
     action: 'ai_judge',
-    question: question || 'これ買ってもいいかな？',
+    question: question || (photoTag ? `${photoTag}で買おうか迷っています` : 'これ買ってもいいかな？'),
+    photoTag: photoTag || '',
     estimatedPrice: estimatedPrice ? Number(estimatedPrice) : null,
     imageBase64: imageBase64 || null,
     imageMimeType: imageMimeType || null,

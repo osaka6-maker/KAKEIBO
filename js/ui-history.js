@@ -67,7 +67,7 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
   sortedVariable.sort((a, b) => b.amount - a.amount);
   sortedFixed.sort((a, b) => b.amount - a.amount);
 
-  // Group expenses by date like a bank ledger (Olive / Moneytree style)
+  // Group by date like a minimalist bank statement; tap any row to edit/delete
   const groupedByDate = [];
   const dateMap = new Map();
   sortedExpenses.forEach((exp) => {
@@ -89,9 +89,9 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
           .map(
             (grp) => `
         <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <header class="bg-slate-50 px-4 py-2.5 border-b border-slate-100 flex items-center justify-between">
-            <span class="text-xs font-bold text-slate-600">${escapeHTML(formatDateJapanese(grp.date))}</span>
-            <span class="num text-xs font-bold text-slate-500">-${formatCurrency(grp.dayTotal)}</span>
+          <header class="bg-slate-50/80 px-4 py-2 border-b border-slate-100 flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-500">${escapeHTML(formatDateJapanese(grp.date))}</span>
+            <span class="num text-xs font-medium text-slate-500">-${formatCurrency(grp.dayTotal)}</span>
           </header>
           <div class="divide-y divide-slate-100">
             ${grp.items
@@ -103,32 +103,23 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
                   exp.type === 'fixed'
                     ? exp.name || getCategoryName(exp.categoryId)
                     : getCategoryName(exp.categoryId);
-                const subText = exp.memo || exp.merchant || '';
+                const primaryLabel = exp.memo || exp.merchant || catName;
+
+                // Quiet, unobtrusive secondary metadata line (no noisy colored badges)
+                const metaParts = [catName];
+                if (isVisa) metaParts.push('VISA');
+                if (isTreat) metaParts.push('小さな贅沢');
 
                 return `
-                  <article class="px-4 py-3.5 flex items-center justify-between gap-3">
+                  <button type="button" class="edit-exp-btn w-full text-left px-4 py-3.5 hover:bg-slate-50 active:bg-slate-100 transition-colors flex items-center justify-between gap-4" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}">
                     <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-[15px] font-bold text-slate-900 truncate">${escapeHTML(subText || catName)}</span>
-                      </div>
-                      <div class="flex items-center gap-2 mt-1 flex-wrap">
-                        <span class="text-xs font-medium text-slate-500">${escapeHTML(catName)}</span>
-                        ${isVisa ? `<span class="text-xs font-medium text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">VISA自動</span>` : ''}
-                        ${isTreat ? `<span class="text-xs font-medium text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded">小さな贅沢</span>` : ''}
-                      </div>
+                      <div class="text-[15px] font-bold text-slate-900 truncate">${escapeHTML(primaryLabel)}</div>
+                      <div class="text-xs text-slate-400 mt-0.5 truncate">${escapeHTML(metaParts.join(' · '))}</div>
                     </div>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <span class="num text-base font-bold ${isIncome ? 'text-blue-700' : 'text-slate-900'} mr-1">
-                        ${isIncome ? '+' : '-'}${formatCurrency(exp.amount)}
-                      </span>
-                      <button type="button" class="edit-exp-btn text-slate-400 hover:text-slate-700 p-2" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}" aria-label="編集">
-                        <i data-lucide="pencil" class="w-4 h-4 pointer-events-none"></i>
-                      </button>
-                      <button type="button" class="del-exp-btn text-slate-400 hover:text-red-600 p-2" data-id="${escapeHTML(exp.id)}" data-source="${escapeHTML(exp.source || 'manual')}" aria-label="削除">
-                        <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
-                      </button>
-                    </div>
-                  </article>`;
+                    <span class="num text-base font-bold shrink-0 ${isIncome ? 'text-blue-700' : 'text-slate-900'}">
+                      ${isIncome ? '+' : '-'}${formatCurrency(exp.amount)}
+                    </span>
+                  </button>`;
               })
               .join('')}
           </div>
@@ -137,9 +128,11 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
           .join('');
 
   return `
-    <!-- Header Row -->
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-bold text-slate-900">${cycle.label} の明細</h2>
+      <div>
+        <h2 class="text-lg font-bold text-slate-900">${cycle.label} の明細</h2>
+        <p class="text-xs text-slate-500">項目をタップすると編集・削除できます</p>
+      </div>
       <div class="flex items-center gap-2">
         <button type="button" id="export-md-btn" class="text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 px-3 py-2 rounded-lg">
           Markdown
@@ -150,7 +143,6 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
       </div>
     </div>
 
-    <!-- Monthly Totals + Collapsible Category Subtotals -->
     <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
       <div class="grid grid-cols-3 gap-2 text-center">
         <div>
@@ -163,7 +155,7 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
         </div>
         <div>
           <div class="text-xs text-slate-500">小さな贅沢</div>
-          <div class="num text-lg font-bold text-red-700 mt-1">${formatCurrency(summary.smallTreats.cycleTotal)}</div>
+          <div class="num text-lg font-bold text-slate-900 mt-1">${formatCurrency(summary.smallTreats.cycleTotal)}</div>
         </div>
       </div>
 
@@ -210,7 +202,6 @@ export const renderHistoryHTML = ({ appData, summary, showMoMDiff, getCategoryNa
       }
     </section>
 
-    <!-- Date-Grouped Bank Statement Ledger -->
     <div class="space-y-3">${ledgerHTML}</div>
   `;
 };

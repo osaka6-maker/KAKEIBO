@@ -1,7 +1,8 @@
 import { escapeHTML, formatCurrency, formatDate } from './cycle.js';
 import { MONTHLY_REDUCTION_GOAL } from './config.js';
+import { renderMascotSVG } from './mascot.js';
 
-export const renderHomeHTML = ({ summary }) => {
+export const renderHomeHTML = ({ summary, pendingReviewCount = 0 }) => {
   const {
     cycle,
     daysInfo,
@@ -12,7 +13,6 @@ export const renderHomeHTML = ({ summary }) => {
     dailyAllowance,
     ratio,
     status,
-    statusMessage,
     reserves,
     calendar,
     smallTreats,
@@ -25,12 +25,29 @@ export const renderHomeHTML = ({ summary }) => {
   const pct = Math.max(0, Math.min(100, ratio * 100));
   const reservedAndCalendar = reserves.totalRemaining + calendar.inCycleTotal;
 
-  const modeLabel =
+  const modeInfo =
     budgetMode === 'base_salary'
-      ? '基本給基準'
+      ? {
+          label: '基本給オンリー枠',
+          desc: `残業ゼロの基本給から固定費と先取り貯蓄を引いた上限（${formatCurrency(effectiveBudget)}）`
+        }
       : budgetMode === 'goal'
-        ? '-1万円目標'
-        : '設定予算基準';
+        ? {
+            label: '月平均-1万円目標',
+            desc: `過去の有効月平均から1万円引いた削減目標（${formatCurrency(effectiveBudget)}）`
+          }
+        : {
+            label: '設定予算ベース',
+            desc: `設定画面で自分で決めた毎月の変動費予算（${formatCurrency(effectiveBudget)}）`
+          };
+
+  const mascotMood = status === 'danger' ? 'strict' : status === 'warn' ? 'thinking' : 'normal';
+  const mascotLine =
+    status === 'danger'
+      ? 'ちょっとピンチかも。コンビニに寄る前に僕に相談してね。'
+      : smallTreats.cycleCount >= 3
+        ? `今月もう小さな贅沢が${smallTreats.cycleCount}回だよ。買う前に見せてね。`
+        : '今日もおつかれさま。買うか迷ったら僕に声をかけてね。';
 
   const shieldBadgeStyle = {
     safe: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -100,15 +117,27 @@ export const renderHomeHTML = ({ summary }) => {
     : `<div class="py-4 text-sm text-slate-500 text-center">直近30日の出費予定はありません</div>`;
 
   return `
+    ${
+      pendingReviewCount > 0
+        ? `<button type="button" id="open-visa-review-btn" class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-2xl p-4 flex items-center justify-between gap-3 text-left">
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-amber-950">VISA自動取得の確認待ちが ${pendingReviewCount}件あります</div>
+              <div class="text-xs text-amber-800 mt-0.5">タップして分類確認・手入力との重複除外を行う</div>
+            </div>
+            <i data-lucide="chevron-right" class="w-5 h-5 text-amber-700 shrink-0"></i>
+          </button>`
+        : ''
+    }
+
     <!-- Card 1: Primary Safe-to-Spend Hero -->
     <section class="rounded-3xl p-5 text-white shadow-md ${heroClass}" aria-label="あと使える金額">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-medium text-white/80">
+        <span class="text-xs font-medium text-white/85">
           ${cycle.label}（${formatDate(cycle.startDate).slice(5)}〜${formatDate(cycle.endDate).slice(5)}）
         </span>
-        <button type="button" id="toggle-budget-mode-btn" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-full border border-white/25 transition-colors flex items-center gap-1">
-          <span>${modeLabel}</span>
-          <i data-lucide="arrow-left-right" class="w-3.5 h-3.5"></i>
+        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-full border border-white/25 transition-colors flex items-center gap-1">
+          <span>${modeInfo.label}</span>
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
         </button>
       </div>
 
@@ -132,9 +161,9 @@ export const renderHomeHTML = ({ summary }) => {
       <div class="mt-4 bg-black/25 rounded-full h-2 overflow-hidden">
         <div class="h-full bg-white rounded-full transition-all duration-500" style="width: ${pct}%;"></div>
       </div>
-      <p class="text-xs text-white/90 mt-2.5 leading-relaxed">${escapeHTML(statusMessage)}</p>
+      <p class="text-xs text-white/85 mt-2.5 leading-relaxed">${escapeHTML(modeInfo.desc)}</p>
 
-      <div class="mt-4 pt-3.5 border-t border-white/15 grid grid-cols-3 gap-2 text-left">
+      <div class="mt-3.5 pt-3.5 border-t border-white/15 grid grid-cols-3 gap-2 text-left">
         <div>
           <div class="text-xs text-white/75">基準枠</div>
           <div class="num text-sm font-bold text-white mt-0.5">${formatCurrency(effectiveBudget)}</div>
@@ -150,21 +179,19 @@ export const renderHomeHTML = ({ summary }) => {
       </div>
     </section>
 
-    <!-- Primary Quick Action Strip (AI Gatekeeper) -->
+    <!-- Mascot "まる" Companion Card -->
     <button type="button" id="jump-to-ai-btn" class="w-full bg-white hover:bg-slate-50 active:bg-slate-100 rounded-2xl p-4 border border-slate-200 shadow-sm flex items-center justify-between gap-3 text-left transition-colors">
       <div class="flex items-center gap-3.5 min-w-0">
-        <div class="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-          <i data-lucide="scan-line" class="w-5 h-5"></i>
-        </div>
+        ${renderMascotSVG(mascotMood, 'w-14 h-14')}
         <div class="min-w-0">
-          <div class="text-base font-bold text-slate-900">買う前にAIへ相談する</div>
-          <div class="text-xs text-slate-500 mt-0.5">今月の小さな贅沢 ${smallTreats.cycleCount}回（${formatCurrency(smallTreats.cycleTotal)}）</div>
+          <div class="text-xs font-bold text-emerald-800">見守り役 まるに相談する</div>
+          <div class="text-sm font-bold text-slate-900 mt-0.5 leading-snug">${escapeHTML(mascotLine)}</div>
         </div>
       </div>
       <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400 shrink-0"></i>
     </button>
 
-    <!-- Card 2: Monthly Unfixed-Date Reserves (Gasoline, Haircut, Utilities) -->
+    <!-- Card 2: Monthly Unfixed-Date Reserves -->
     <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm" aria-label="毎月の確保枠">
       <header class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
         <div>
@@ -178,9 +205,8 @@ export const renderHomeHTML = ({ summary }) => {
       <div>${reservesRowsHTML}</div>
     </section>
 
-    <!-- Card 3: Credit Card Defense & Calendar Radar & Resistance Gauge -->
+    <!-- Card 3: Credit Card Defense & Calendar Radar & Saved Gauge -->
     <section class="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100 overflow-hidden" aria-label="防衛ステータスと予定出費">
-      <!-- Credit Card Base-Salary Shield -->
       <div class="p-5 space-y-3">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-base font-bold text-slate-900">基本給オンリー防衛</h2>
@@ -204,7 +230,6 @@ export const renderHomeHTML = ({ summary }) => {
         </div>
       </div>
 
-      <!-- Expandable Calendar Upcoming Expenses -->
       <details class="group p-5">
         <summary class="flex items-center justify-between cursor-pointer">
           <div>
@@ -225,10 +250,9 @@ export const renderHomeHTML = ({ summary }) => {
         </div>
       </details>
 
-      <!-- Saved Resistance Progress (-10,000 JPY Mission) -->
       <div class="p-5">
         <div class="flex items-center justify-between text-sm mb-2">
-          <span class="font-bold text-slate-900">購入を見送った累計</span>
+          <span class="font-bold text-slate-900">まるの助言で見送った累計</span>
           <span class="num font-bold text-emerald-700">${formatCurrency(savedResistedTotal)} / ${formatCurrency(MONTHLY_REDUCTION_GOAL)}</span>
         </div>
         <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">

@@ -125,13 +125,50 @@ export const getCycleDaysInfo = (cycle, todayInput = new Date()) => {
   return { totalDays, daysLeft, daysElapsed, isCurrentCycle, isPastCycle };
 };
 
+export const hasManualDuplicateForAuto = (manualExpenses = [], autoExp) => {
+  if (!autoExp || !autoExp.date) return false;
+  const targetMs = parseLocalDate(autoExp.date).getTime();
+  const targetAmt = Number(autoExp.amount) || 0;
+  return (manualExpenses || []).some((m) => {
+    if (!m || m.is_deleted || m.type === 'income' || m.type === 'fixed' || !m.date) return false;
+    if (Number(m.amount) !== targetAmt) return false;
+    const dMs = parseLocalDate(m.date).getTime();
+    return Math.abs(dMs - targetMs) <= 86400000; // same day or +-1 day
+  });
+};
+
+export const getPendingAutoReviews = (manualExpenses = [], autoExpenses = [], reviewedMap = {}) => {
+  const pending = [];
+  let autoSkippedDuplicateCount = 0;
+
+  (autoExpenses || []).forEach((e) => {
+    if (!e || e.is_deleted) return;
+    if (e.reviewStatus === 'confirmed' || e.reviewStatus === 'duplicate_ignored') return;
+    if (reviewedMap[e.id] || (e.gmailMessageId && reviewedMap[e.gmailMessageId])) return;
+    if (hasManualDuplicateForAuto(manualExpenses, e)) {
+      autoSkippedDuplicateCount += 1;
+      return;
+    }
+    pending.push(e);
+  });
+
+  pending.sort((a, b) => parseLocalDate(b.date) - parseLocalDate(a.date));
+  return { pending, autoSkippedDuplicateCount };
+};
+
 export const mergeExpenses = (manualExpenses = [], autoExpenses = []) => {
   const activeManual = (manualExpenses || [])
     .filter((e) => !e.is_deleted)
     .map((e) => ({ ...e, source: e.source || (e.isAutoAdded ? 'fixed_auto' : 'manual') }));
 
+  // Exclude VISA auto-entries that already match a user's manual entry on the same day (+-1 day) & amount
   const activeAuto = (autoExpenses || [])
-    .filter((e) => !e.is_deleted)
+    .filter((e) => {
+      if (!e || e.is_deleted) return false;
+      if (e.reviewStatus === 'duplicate_ignored') return false;
+      if (hasManualDuplicateForAuto(activeManual, e)) return false;
+      return true;
+    })
     .map((e) => ({
       ...e,
       type: e.type || 'variable',

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakeibo-v2-shell-v2';
+const CACHE_NAME = 'kakeibo-v2-shell-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const SHELL_ASSETS = [
   './js/cycle.js',
   './js/firebase.js',
   './js/export.js',
+  './js/mascot.js',
   './js/ai-gatekeeper.js',
   './js/ui-home.js',
   './js/ui-ai.js',
