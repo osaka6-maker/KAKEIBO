@@ -786,3 +786,81 @@ export const computeFurusatoLimit2026 = ({
     autoDed
   };
 };
+
+/**
+ * Generates an instant, disciplined bonus allocation plan totaling 100% of net bonus
+ * so there is zero unallocated "成り行き発射" cash left lying around.
+ */
+export const buildDefaultBonusPlan = ({
+  bonusAmount = 200000,
+  summary = null,
+  furusato = null
+}) => {
+  const total = Math.max(0, Math.round(Number(bonusAmount) || 0));
+  if (total <= 0) {
+    return { totalAmount: 0, headline: 'ボーナスの手取り額を入力してね。', rule: '', items: [] };
+  }
+
+  const items = [];
+  let left = total;
+
+  // 1. 1-month advance cushion (if not yet 100% full) or Savings / Investment (NISA)
+  const defense = summary?.defense;
+  const cushionGap = defense
+    ? Math.max(0, (Number(defense.overtimeBufferTarget) || 0) - (Number(defense.totalOvertimeSaved) || 0))
+    : 0;
+  const savingsTarget = Math.min(left, Math.round((total * 0.45) / 1000) * 1000);
+  if (cushionGap > 0 && savingsTarget > 0) {
+    const cushionAmt = Math.min(savingsTarget, Math.round(cushionGap / 1000) * 1000);
+    if (cushionAmt > 0) {
+      items.push({ id: 'bp_cushion', name: '1ヶ月前払いクッション補填', amount: cushionAmt, done: false, note: 'クレカ見込み買い脱却用' });
+      left -= cushionAmt;
+    }
+    const investAmt = savingsTarget - cushionAmt;
+    if (investAmt >= 5000) {
+      items.push({ id: 'bp_invest', name: '先取り貯蓄・投資（NISA等）', amount: investAmt, done: false, note: '支給翌日に別口座へ移動' });
+      left -= investAmt;
+    }
+  } else if (savingsTarget > 0) {
+    items.push({ id: 'bp_invest', name: '先取り貯蓄・投資（NISA等）', amount: savingsTarget, done: false, note: '支給翌日に別口座へ移動' });
+    left -= savingsTarget;
+  }
+
+  // 2. Remaining Furusato Nozei limit for this year
+  const furuRem = Number(furusato?.remainingSafeLimit) || 0;
+  if (furuRem >= 5000 && left >= 5000) {
+    const furuAmt = Math.min(left, Math.round(furuRem / 1000) * 1000, Math.round((total * 0.25) / 1000) * 1000);
+    if (furuAmt >= 5000) {
+      items.push({ id: 'bp_furusato', name: 'ふるさと納税（今年残り枠）', amount: furuAmt, done: false, note: '食費・日用品の返礼品で節約効果UP' });
+      left -= furuAmt;
+    }
+  }
+
+  // 3. Special / irregular expenses buffer (car inspection, travel, appliances, gifts)
+  if (left >= 10000) {
+    const specialAmt = Math.min(left, Math.round((total * 0.20) / 1000) * 1000);
+    if (specialAmt > 0) {
+      items.push({ id: 'bp_special', name: '特別支出の取り置き（車・旅行・家電）', amount: specialAmt, done: false, note: '突発出費で月次家計を崩さないため' });
+      left -= specialAmt;
+    }
+  }
+
+  // 4. Intentional guilt-free reward cap (everything remaining -> 100% allocated!)
+  if (left > 0) {
+    items.push({
+      id: 'bp_reward',
+      name: '計画的なご褒美枠（上限）',
+      amount: left,
+      done: false,
+      note: 'この金額だけは罪悪感ゼロで楽しんでOK'
+    });
+    left = 0;
+  }
+
+  return {
+    totalAmount: total,
+    headline: '入る前に全額の行き先を決めれば、成り行き出費はゼロにできるよ。',
+    rule: '振り込まれた翌営業日までに「貯蓄・取り置き枠」を先に別口座へ移して、残ったご褒美枠だけを使うのがコツだよ。',
+    items
+  };
+};

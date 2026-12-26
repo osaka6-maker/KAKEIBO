@@ -446,6 +446,7 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
                         autoDed.lifeInsIncomeTax > 0
                           ? `<div class="pt-1 border-t border-[#E5E7EB] text-xs text-[#6B7280] num">
                               生命保険料控除：所得税 -${formatCurrency(autoDed.lifeInsIncomeTax)} ／ 住民税 -${formatCurrency(autoDed.lifeInsResidentTax)}
+                              <span class="block mt-0.5 text-[#9CA3AF]">※ 住民税控除は年56,000円超で上限（28,000円）のため、6ヶ月超の加入なら上限額は同じです</span>
                             </div>`
                           : ''
                       }
@@ -487,6 +488,100 @@ export const renderYearlyHTML = ({ appData, summary, yearlyState, includeFixedCo
               </div>`
         }
       </section>
+
+      <!-- Bonus Allocation Planner (Prevent Aimless Spending with Mocchi!) -->
+      ${(() => {
+        const bPlan = appData?.v2Settings?.bonusPlan || null;
+        const latestBonusRec = (defense.salaryRecords || [])
+          .filter((r) => r.isBonus && Number(r.bonusNet || r.netPay) > 0)
+          .sort((a, b) => String(b.monthKey).localeCompare(String(a.monthKey)))[0];
+        const defaultBonusAmt = bPlan?.totalAmount || Number(latestBonusRec?.bonusNet || latestBonusRec?.netPay) || 200000;
+        const items = Array.isArray(bPlan?.items) ? bPlan.items : [];
+        const allocatedSum = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+        const unallocated = (bPlan?.totalAmount || 0) - allocatedSum;
+
+        return `
+      <section class="card-surface p-5 space-y-4" aria-label="ボーナスの使い道・予算割り振り">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-[#111827]">ボーナスの使い道・割り振り</h3>
+            <p class="text-xs text-[#6B7280] mt-0.5">入る前に行き先を決めて成り行き出費を防止</p>
+          </div>
+          ${
+            items.length > 0
+              ? `<span class="num text-xs font-semibold ${unallocated === 0 ? 'text-[#0A6C3B]' : unallocated < 0 ? 'text-red-600' : 'text-amber-700'}">
+                  ${unallocated === 0 ? '全額割振済' : unallocated > 0 ? `未割振 ${formatCurrency(unallocated)}` : `${formatCurrency(Math.abs(unallocated))} 超過`}
+                </span>`
+              : ''
+          }
+        </div>
+
+        <form id="bonus-plan-gen-form" class="space-y-2.5">
+          <div class="grid grid-cols-12 gap-2">
+            <div class="col-span-5 relative">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#9CA3AF] num">¥</span>
+              <input type="number" id="bonus-plan-amount" inputmode="numeric" value="${defaultBonusAmt}" placeholder="ボーナス手取り" class="num w-full pl-7 pr-2 py-3 rounded-xl text-sm font-bold bg-[#F7F8FA] text-[#111827]" required>
+            </div>
+            <input type="text" id="bonus-plan-wishes" value="${escapeHTML(bPlan?.wishes || '')}" placeholder="希望（例：旅行、車検、NISA多め）" class="col-span-7 p-3 rounded-xl text-sm bg-[#F7F8FA] text-[#111827]">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="submit" data-mode="quick" class="bonus-gen-btn bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#111827] py-2.5 rounded-xl text-xs font-semibold transition-colors">
+              おすすめ自動配分
+            </button>
+            <button type="submit" data-mode="ai" class="bonus-gen-btn bg-[#0A6C3B] hover:bg-[#07532D] text-white py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>もっちAIに相談して配分</span>
+            </button>
+          </div>
+        </form>
+
+        ${
+          items.length > 0
+            ? `<div class="space-y-2.5 pt-2 border-t border-[#F1F3F5]">
+                ${
+                  bPlan.headline
+                    ? `<div class="bg-[#EFF7F2] rounded-2xl p-3.5 space-y-1">
+                        <div class="text-xs font-bold text-[#0A6C3B]">もっちの作戦メモ</div>
+                        <p class="text-sm font-semibold text-[#111827] leading-snug">${escapeHTML(bPlan.headline)}</p>
+                        ${bPlan.rule ? `<p class="text-xs text-[#4B5563] leading-relaxed">${escapeHTML(bPlan.rule)}</p>` : ''}
+                      </div>`
+                    : ''
+                }
+                <div class="divide-y divide-[#F1F3F5]">
+                  ${items
+                    .map((it) => {
+                      const pct = bPlan.totalAmount > 0 ? Math.round(((Number(it.amount) || 0) / bPlan.totalAmount) * 100) : 0;
+                      return `
+                    <div class="py-3 flex items-center justify-between gap-2.5">
+                      <label class="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                        <input type="checkbox" class="bonus-item-done w-4 h-4 mt-0.5 rounded text-[#0A6C3B] shrink-0" data-id="${escapeHTML(it.id)}" ${it.done ? 'checked' : ''}>
+                        <div class="min-w-0">
+                          <div class="text-sm font-semibold ${it.done ? 'line-through text-[#9CA3AF]' : 'text-[#111827]'} truncate">${escapeHTML(it.name)}</div>
+                          <div class="text-xs text-[#6B7280] truncate mt-0.5">${pct}% ${it.note ? `・${escapeHTML(it.note)}` : ''}</div>
+                        </div>
+                      </label>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" class="edit-bonus-item-btn num text-sm font-semibold px-2.5 py-1.5 rounded-lg bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#111827]" data-id="${escapeHTML(it.id)}">
+                          ${formatCurrency(it.amount)}
+                        </button>
+                        <button type="button" class="del-bonus-item-btn text-[#9CA3AF] hover:text-red-600 p-1.5" data-id="${escapeHTML(it.id)}" aria-label="削除">
+                          <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
+                        </button>
+                      </div>
+                    </div>`;
+                    })
+                    .join('')}
+                </div>
+                <form id="add-bonus-item-form" class="pt-2 border-t border-[#F1F3F5] flex gap-2">
+                  <input type="text" id="new-bonus-item-name" placeholder="枠を追加（例：旅行積立）" class="flex-1 p-2.5 rounded-xl text-xs bg-[#F7F8FA]" required>
+                  <input type="number" id="new-bonus-item-amt" placeholder="金額" class="num w-24 p-2.5 rounded-xl text-xs font-semibold bg-[#F7F8FA]" required>
+                  <button type="submit" class="bg-[#111827] text-white px-3.5 py-2.5 rounded-xl text-xs font-semibold shrink-0">追加</button>
+                </form>
+              </div>`
+            : ''
+        }
+      </section>`;
+      })()}
 
       <!-- 1-Month Advance Buffer -->
       <section class="card-surface p-5 space-y-3">

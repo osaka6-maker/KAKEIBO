@@ -37,6 +37,7 @@ import {
 } from './firebase.js';
 import {
   askAiGatekeeper,
+  askMocchiBonusPlan,
   compressImageFile,
   speakJapanese,
   startVoiceRecognition,
@@ -51,7 +52,7 @@ import {
   parseVpassCsvText,
   readCsvFileAutoEncoding
 } from './export.js';
-import { computeFurusatoLimit2026, extractPayslipFromPdfFile } from './payslip.js';
+import { buildDefaultBonusPlan, computeFurusatoLimit2026, extractPayslipFromPdfFile } from './payslip.js';
 import { renderHomeHTML } from './ui-home.js';
 import { renderCalendarHTML } from './ui-calendar.js';
 import { renderHistoryHTML } from './ui-history.js';
@@ -2018,6 +2019,34 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
+  // Bonus Allocation Plan Item Controls
+  const editBonusItemBtn = e.target.closest('.edit-bonus-item-btn');
+  if (editBonusItemBtn) {
+    const plan = appData.v2Settings.bonusPlan;
+    const item = plan?.items?.find((i) => String(i.id) === String(editBonusItemBtn.dataset.id));
+    if (item) {
+      const next = prompt(`「${item.name}」の割り振り金額（円）を入力してください`, String(item.amount || 0));
+      if (next !== null) {
+        const parsed = parseInt(next.replace(/,/g, ''), 10);
+        if (!isNaN(parsed) && parsed >= 0) {
+          item.amount = parsed;
+          await saveData();
+          updateView();
+        }
+      }
+    }
+    return;
+  }
+  const delBonusItemBtn = e.target.closest('.del-bonus-item-btn');
+  if (delBonusItemBtn && appData.v2Settings.bonusPlan?.items) {
+    appData.v2Settings.bonusPlan.items = appData.v2Settings.bonusPlan.items.filter(
+      (i) => String(i.id) !== String(delBonusItemBtn.dataset.id)
+    );
+    await saveData();
+    updateView();
+    return;
+  }
+
   // Payslip PDF Import Triggers & Apply
   if (e.target.closest('#trigger-payslip-pdf-btn')) {
     document.getElementById('payslip-pdf-input')?.click();
@@ -2176,6 +2205,62 @@ document.body.addEventListener('submit', async (e) => {
     showAlert(
       `${monthKey} の給料を記録しました。\n基本給：${formatCurrency(baseNet)}\n残業代貯蓄：+${formatCurrency(overtimeNet + bonusNet)}`
     );
+    updateView();
+    return;
+  }
+
+  if (e.target.id === 'bonus-plan-gen-form') {
+    const bonusAmount = parseInt(document.getElementById('bonus-plan-amount')?.value, 10) || 0;
+    const wishes = document.getElementById('bonus-plan-wishes')?.value?.trim() || '';
+    const mode = e.submitter?.dataset?.mode || 'quick';
+    if (bonusAmount <= 0) {
+      showAlert('ボーナスの手取り額を入力してください。');
+      return;
+    }
+    const summary = getCurrentSummary();
+    const furusato = computeFurusatoLimit2026({
+      salaryRecords: appData.v2Settings.salaryRecords || [],
+      targetYear: yearlyState.year,
+      furusatoConfig: appData.v2Settings.furusatoConfig || {},
+      fixedCosts: appData.fixedCosts || [],
+      allExpenses: summary.allExpenses || [],
+      specialTransactions: appData.specialTransactions || []
+    });
+
+    if (mode === 'ai' && getGasWebAppUrl(appData)) {
+      const btn = e.submitter;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'もっちが作戦立案中...';
+      }
+      try {
+        const aiPlan = await askMocchiBonusPlan({ appData, summary, furusato, bonusAmount, wishes });
+        appData.v2Settings.bonusPlan = { ...aiPlan, wishes, updatedAt: new Date().toISOString() };
+        await saveData();
+        updateView();
+      } catch (err) {
+        showAlert(err.message || 'もっちAIの提案取得に失敗しました。おすすめ自動配分を使えます。');
+        updateView();
+      }
+      return;
+    }
+
+    const plan = buildDefaultBonusPlan({ bonusAmount, summary, furusato });
+    appData.v2Settings.bonusPlan = { ...plan, wishes, updatedAt: new Date().toISOString() };
+    await saveData();
+    updateView();
+    return;
+  }
+
+  if (e.target.id === 'add-bonus-item-form') {
+    const name = document.getElementById('new-bonus-item-name')?.value?.trim();
+    const amount = parseInt(document.getElementById('new-bonus-item-amt')?.value, 10);
+    if (!name || isNaN(amount) || amount < 0) return;
+    if (!appData.v2Settings.bonusPlan) {
+      appData.v2Settings.bonusPlan = { totalAmount: amount, headline: '', rule: '', items: [] };
+    }
+    appData.v2Settings.bonusPlan.items.push({ id: generateUUID(), name, amount, note: '', done: false });
+    await saveData();
     updateView();
     return;
   }
@@ -2494,6 +2579,16 @@ document.body.addEventListener('change', async (e) => {
     appData.settings.showMoMDiff = showMoMDiff;
     await saveData();
     updateView();
+    return;
+  }
+
+  if (e.target.classList.contains('bonus-item-done')) {
+    const item = appData.v2Settings.bonusPlan?.items?.find((i) => String(i.id) === String(e.target.dataset.id));
+    if (item) {
+      item.done = e.target.checked;
+      await saveData();
+      updateView();
+    }
     return;
   }
 

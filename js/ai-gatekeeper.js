@@ -359,3 +359,17 @@ export const todoistCloseTask = async (appData, todoistId) => {
 export const todoistPullTasks = async (appData) => {
   return postToGas(appData, { action: 'todoist_pull' });
 };
+
+export const askMocchiBonusPlan = async ({ appData, summary, furusato, bonusAmount, wishes = '' }) => {
+  const context = buildAiContext(summary);
+  const shoppingList = (appData.todoList || []).map((t) => t.text).filter(Boolean).slice(0, 12);
+  const result = await postToGas(appData, {
+    action: 'bonus_plan',
+    bonusAmount: Number(bonusAmount) || 0,
+    wishes: String(wishes || '').trim(),
+    furusatoRemaining: Number(furusato?.remainingSafeLimit) || 0,
+    shoppingList,
+    context
+  });
+  return result.plan;
+};
