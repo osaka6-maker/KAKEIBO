@@ -16,6 +16,7 @@ export const renderAiTabHTML = ({ summary, aiState, gasConfigured }) => {
     photoTag,
     estimatedPrice,
     imagePreviewUrl,
+    imageBase64,
     isRecording,
     isLoading,
     ttsEnabled,
@@ -24,13 +25,13 @@ export const renderAiTabHTML = ({ summary, aiState, gasConfigured }) => {
   } = aiState;
 
   let mood = 'normal';
-  let bubbleText = '買う前にちょっと見せて。写真にタグをつけて送るか、声で金額と状況を話してね。';
+  let bubbleText = '買う前にちょっと見せて。写真ならタグを選ぶだけ、声なら話し終えて停止するだけですぐ返事するよ。';
   if (isLoading) {
     mood = 'thinking';
     bubbleText = 'うーん、残り予算とカレンダーの予定を見て考えているよ…';
   } else if (isRecording) {
     mood = 'thinking';
-    bubbleText = '聞いているよ。商品名・金額・今の状況をそのまま話してね。';
+    bubbleText = '聞いているよ。商品名・金額・今の状況を話して、終わったらもう1回タップしてね。';
   } else if (result) {
     mood = result.verdict === 'OK' ? 'happy' : 'strict';
     bubbleText = result.headline;
@@ -113,20 +114,20 @@ export const renderAiTabHTML = ({ summary, aiState, gasConfigured }) => {
     <!-- Camera + Voice Input Card -->
     <section class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3" aria-label="もっちへの相談入力">
       <div class="grid grid-cols-2 gap-2.5">
-        <label class="cursor-pointer bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-2xl py-3.5 px-3 flex flex-col items-center justify-center text-center">
+        <label class="cursor-pointer bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-2xl py-3.5 px-3 flex flex-col items-center justify-center text-center ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
           <i data-lucide="camera" class="w-6 h-6 text-slate-700 mb-1"></i>
           <span class="text-sm font-bold text-slate-900">${imagePreviewUrl ? '写真を撮り直す' : '写真を撮って見せる'}</span>
-          <span class="text-xs text-slate-500">撮影後にタグを選択</span>
-          <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden">
+          <span class="text-xs text-slate-500">タグ選択で自動相談</span>
+          <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden" ${isLoading ? 'disabled' : ''}>
         </label>
-        <button type="button" id="ai-voice-btn" class="${
+        <button type="button" id="ai-voice-btn" ${isLoading ? 'disabled' : ''} class="${
           isRecording
             ? 'bg-red-600 text-white mic-recording border-red-600'
             : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-emerald-200'
-        } border rounded-2xl py-3.5 px-3 flex flex-col items-center justify-center text-center">
-          <i data-lucide="${isRecording ? 'mic-off' : 'mic'}" class="w-6 h-6 mb-1"></i>
-          <span class="text-sm font-bold">${isRecording ? '話し終わったら停止' : '声でもっちに話す'}</span>
-          <span class="text-xs ${isRecording ? 'text-white/85' : 'text-emerald-800/80'}">金額も状況も口頭でOK</span>
+        } disabled:opacity-50 border rounded-2xl py-3.5 px-3 flex flex-col items-center justify-center text-center">
+          <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-6 h-6 mb-1"></i>
+          <span class="text-sm font-bold">${isRecording ? '終了してもっちに聞く' : '声でもっちに話す'}</span>
+          <span class="text-xs ${isRecording ? 'text-white/90' : 'text-emerald-800/80'}">${isRecording ? 'タップで録音を終了' : '終了すると自動相談'}</span>
         </button>
       </div>
 
@@ -134,17 +135,17 @@ export const renderAiTabHTML = ({ summary, aiState, gasConfigured }) => {
         imagePreviewUrl
           ? `<div class="space-y-2.5">
               <div class="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-50">
-                <img src="${imagePreviewUrl}" alt="撮影した商品" class="w-full max-h-44 object-contain mx-auto">
+                <img src="${imagePreviewUrl}" alt="撮影した商品" class="w-full max-h-40 object-contain mx-auto">
                 <button type="button" id="ai-clear-image-btn" class="absolute top-2 right-2 bg-slate-900/75 text-white p-1.5 rounded-full" aria-label="写真を削除">
                   <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
                 </button>
               </div>
               <div>
-                <div class="text-xs font-bold text-slate-700 mb-1.5">状況タグを選択</div>
+                <div class="text-xs font-bold text-slate-700 mb-1.5">状況タグを選ぶと自動で相談します</div>
                 <div class="flex flex-wrap gap-1.5">
                   ${PHOTO_TAGS.map(
                     (tag) => `
-                    <button type="button" class="ai-photo-tag-btn px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                    <button type="button" ${isLoading ? 'disabled' : ''} class="ai-photo-tag-btn px-3 py-2 rounded-xl text-xs font-bold border transition-colors disabled:opacity-50 ${
                       photoTag === tag
                         ? 'bg-[#0b6e4f] text-white border-[#0b6e4f]'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -156,20 +157,39 @@ export const renderAiTabHTML = ({ summary, aiState, gasConfigured }) => {
           : ''
       }
 
-      <textarea id="ai-question-input" rows="2" placeholder="声で話した内容が入ります（例：コンビニで450円のお菓子、これから残業だけど買っていい？）" class="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0b6e4f]">${escapeHTML(question)}</textarea>
+      ${
+        isRecording || question
+          ? `<div class="rounded-xl bg-slate-50 border ${isRecording ? 'border-red-300' : 'border-slate-200'} p-3">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-xs font-bold ${isRecording ? 'text-red-600' : 'text-slate-500'}">${isRecording ? '聞き取り中…' : '話した内容'}</span>
+                ${!isRecording && !isLoading ? `<button type="button" id="ai-clear-text-btn" class="text-xs text-slate-400 hover:text-slate-600">クリア</button>` : ''}
+              </div>
+              <p id="ai-transcript-text" class="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">${escapeHTML(question || 'そのまま話しかけてください…')}</p>
+            </div>`
+          : ''
+      }
 
-      <div class="flex items-center gap-2">
-        <div class="relative w-28 shrink-0">
-          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">¥</span>
-          <input type="number" id="ai-price-input" inputmode="numeric" value="${escapeHTML(estimatedPrice)}" placeholder="金額" class="num w-full pl-7 pr-2 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold">
-        </div>
-        <button type="button" id="ai-submit-btn" ${isLoading ? 'disabled' : ''} class="flex-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold rounded-xl py-3 px-4 text-sm flex items-center justify-center gap-2">
-          <i data-lucide="${isLoading ? 'loader-2' : 'message-circle'}" class="w-4 h-4 ${isLoading ? 'animate-spin' : ''}"></i>
-          <span>${isLoading ? 'もっちが考え中...' : 'もっちに聞いてみる'}</span>
-        </button>
-      </div>
+      ${
+        isLoading
+          ? `<div class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-bold">
+              <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+              <span>もっちが予算と予定を確認中...</span>
+            </div>`
+          : ''
+      }
 
-      ${errorMsg ? `<div class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 leading-relaxed">${escapeHTML(errorMsg)}</div>` : ''}
+      ${
+        errorMsg
+          ? `<div class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 space-y-2 leading-relaxed">
+              <div>${escapeHTML(errorMsg)}</div>
+              ${
+                question || imageBase64
+                  ? `<button type="button" id="ai-retry-btn" class="text-xs font-bold text-red-800 bg-white border border-red-300 px-3 py-1.5 rounded-lg hover:bg-red-50">もう一度もっちに聞く</button>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
     </section>
 
     ${resultCardHTML}

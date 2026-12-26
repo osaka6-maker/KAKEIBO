@@ -52,6 +52,8 @@ export const startVoiceRecognition = ({ onInterim, onResult, onEnd, onError }) =
   recognition.maxAlternatives = 1;
 
   let finalTranscript = '';
+  let latestTranscript = '';
+  let hadError = false;
   recognition.onresult = (event) => {
     let interim = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -59,14 +61,21 @@ export const startVoiceRecognition = ({ onInterim, onResult, onEnd, onError }) =
       if (event.results[i].isFinal) finalTranscript += text;
       else interim += text;
     }
-    onInterim?.(finalTranscript + interim);
+    latestTranscript = (finalTranscript + interim).trim();
+    onInterim?.(latestTranscript);
   };
   recognition.onerror = (event) => {
+    hadError = true;
+    if (event.error === 'no-speech') {
+      onError?.('声が聞き取れませんでした。もう一度話しかけてね。');
+      return;
+    }
     onError?.(event.error === 'not-allowed' ? 'マイクの使用を許可してください' : `音声認識エラー: ${event.error}`);
   };
   recognition.onend = () => {
-    if (finalTranscript) onResult?.(finalTranscript);
-    onEnd?.(finalTranscript);
+    const bestText = (finalTranscript || latestTranscript).trim();
+    if (bestText) onResult?.(bestText);
+    onEnd?.(bestText, hadError);
   };
 
   recognition.start();

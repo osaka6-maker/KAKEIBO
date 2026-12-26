@@ -114,7 +114,9 @@ const aiState = {
   ttsEnabled: false,
   result: null,
   errorMsg: '',
-  recognition: null
+  recognition: null,
+  voiceSessionHandled: false,
+  voiceStopFallbackTimer: null
 };
 
 const modalState = {
@@ -900,6 +902,36 @@ const runManualSync = async () => {
   }
 };
 
+const runMocchiConsultation = async () => {
+  if (aiState.isLoading) return;
+  if (!aiState.question && !aiState.imageBase64) {
+    aiState.errorMsg = '写真を撮ってタグを選ぶか、声でもっちに話しかけてね。';
+    updateView();
+    return;
+  }
+  aiState.isLoading = true;
+  aiState.errorMsg = '';
+  updateView();
+  try {
+    const judgment = await askAiGatekeeper({
+      appData,
+      summary: getCurrentSummary(),
+      question: aiState.question,
+      photoTag: aiState.photoTag,
+      estimatedPrice: aiState.estimatedPrice,
+      imageBase64: aiState.imageBase64,
+      imageMimeType: aiState.imageMimeType
+    });
+    aiState.result = judgment;
+    if (aiState.ttsEnabled && judgment.spokenSummary) speakJapanese(judgment.spokenSummary);
+  } catch (err) {
+    aiState.errorMsg = err.message || 'もっちへの相談中にエラーが発生しました';
+  } finally {
+    aiState.isLoading = false;
+    updateView();
+  }
+};
+
 // --- Click Handlers ---
 document.body.addEventListener('click', async (e) => {
   if (e.target.closest('#login-btn')) {
@@ -1164,11 +1196,13 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
-  // Mascot "もっち" Consultation Controls
+  // Mascot "もっち" Consultation Controls (auto-triggered on photo tag or voice stop)
   const photoTagBtn = e.target.closest('.ai-photo-tag-btn');
   if (photoTagBtn) {
-    aiState.photoTag = aiState.photoTag === photoTagBtn.dataset.tag ? '' : photoTagBtn.dataset.tag;
-    updateView();
+    if (aiState.isLoading) return;
+    aiState.photoTag = photoTagBtn.dataset.tag;
+    aiState.errorMsg = '';
+    runMocchiConsultation();
     return;
   }
   if (e.target.closest('#ai-clear-image-btn')) {
@@ -1176,65 +1210,81 @@ document.body.addEventListener('click', async (e) => {
     aiState.imageBase64 = '';
     aiState.imageMimeType = '';
     aiState.photoTag = '';
+    aiState.errorMsg = '';
     updateView();
     return;
   }
+  if (e.target.closest('#ai-clear-text-btn')) {
+    aiState.question = '';
+    aiState.errorMsg = '';
+    updateView();
+    return;
+  }
+  if (e.target.closest('#ai-retry-btn')) {
+    runMocchiConsultation();
+    return;
+  }
   if (e.target.closest('#ai-voice-btn')) {
-    if (aiState.isRecording && aiState.recognition) {
-      aiState.recognition.stop();
+    if (aiState.isLoading) return;
+    if (aiState.isRecording) {
       aiState.isRecording = false;
+      try {
+        aiState.recognition?.stop();
+      } catch {
+        // Ignore stop errors if recognition already ended
+      }
       updateView();
+      if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
+      aiState.voiceStopFallbackTimer = setTimeout(() => {
+        if (!aiState.voiceSessionHandled && aiState.question.trim()) {
+          aiState.voiceSessionHandled = true;
+          runMocchiConsultation();
+        }
+      }, 550);
       return;
     }
+    if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
     aiState.errorMsg = '';
+    aiState.question = '';
+    aiState.result = null;
+    aiState.voiceSessionHandled = false;
     aiState.isRecording = true;
     updateView();
     aiState.recognition = startVoiceRecognition({
       onInterim: (text) => {
         aiState.question = text;
-        const ta = document.getElementById('ai-question-input');
-        if (ta) ta.value = text;
+        const el = document.getElementById('ai-transcript-text');
+        if (el) el.textContent = text || 'そのまま話しかけてください…';
       },
-      onResult: (finalText) => { aiState.question = finalText; },
-      onError: (msg) => { aiState.errorMsg = msg; aiState.isRecording = false; updateView(); },
-      onEnd: () => { aiState.isRecording = false; updateView(); }
+      onResult: (finalText) => {
+        aiState.question = finalText;
+      },
+      onError: (msg) => {
+        if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
+        aiState.errorMsg = msg;
+        aiState.isRecording = false;
+        aiState.voiceSessionHandled = true;
+        updateView();
+      },
+      onEnd: (bestText, hadError) => {
+        if (aiState.voiceStopFallbackTimer) clearTimeout(aiState.voiceStopFallbackTimer);
+        aiState.isRecording = false;
+        aiState.recognition = null;
+        if (bestText) aiState.question = bestText;
+        if (aiState.voiceSessionHandled) {
+          updateView();
+          return;
+        }
+        aiState.voiceSessionHandled = true;
+        if (!hadError && aiState.question.trim()) {
+          runMocchiConsultation();
+        } else {
+          updateView();
+        }
+      }
     });
-    return;
-  }
-  if (e.target.closest('#ai-submit-btn')) {
-    const qEl = document.getElementById('ai-question-input');
-    const pEl = document.getElementById('ai-price-input');
-    aiState.question = qEl ? qEl.value.trim() : aiState.question;
-    aiState.estimatedPrice = pEl ? pEl.value.trim() : aiState.estimatedPrice;
-    if (!aiState.question && !aiState.imageBase64) {
-      aiState.errorMsg = '写真を撮るか、声・テキストでもっちに話しかけてね。';
-      updateView();
-      return;
-    }
-    if (aiState.imageBase64 && !aiState.photoTag && !aiState.question) {
-      aiState.errorMsg = '写真のすぐ下から状況タグを1つ選んでね。';
-      updateView();
-      return;
-    }
-    aiState.isLoading = true;
-    aiState.errorMsg = '';
-    updateView();
-    try {
-      const judgment = await askAiGatekeeper({
-        appData,
-        summary: getCurrentSummary(),
-        question: aiState.question,
-        photoTag: aiState.photoTag,
-        estimatedPrice: aiState.estimatedPrice,
-        imageBase64: aiState.imageBase64,
-        imageMimeType: aiState.imageMimeType
-      });
-      aiState.result = judgment;
-      if (aiState.ttsEnabled && judgment.spokenSummary) speakJapanese(judgment.spokenSummary);
-    } catch (err) {
-      aiState.errorMsg = err.message || 'もっちへの相談中にエラーが発生しました';
-    } finally {
-      aiState.isLoading = false;
+    if (!aiState.recognition) {
+      aiState.isRecording = false;
       updateView();
     }
     return;
@@ -1628,6 +1678,8 @@ document.body.addEventListener('change', async (e) => {
       aiState.imagePreviewUrl = compressed.dataUrl;
       aiState.imageBase64 = compressed.base64;
       aiState.imageMimeType = compressed.mimeType;
+      aiState.photoTag = '';
+      aiState.result = null;
       aiState.errorMsg = '';
     } catch (err) {
       aiState.errorMsg = err.message;
