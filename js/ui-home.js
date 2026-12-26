@@ -220,14 +220,14 @@ export const renderHomeHTML = ({
     .map(
       (d) => `
       <button type="button" class="nav-btn flex flex-col items-center justify-between py-2.5 px-0.5 rounded-xl transition-colors ${
-        d.isNoSpend ? 'bg-[#EFF7F2]' : 'bg-[#F7F8FA]'
+        d.isNoSpend ? 'bg-[#E8F5EE]' : 'bg-[#F7F8FA]'
       }" data-tab="calendar">
         <span class="text-xs leading-none ${d.dow === 0 ? 'text-red-500' : d.dow === 6 ? 'text-blue-600' : 'text-[#9CA3AF]'}">${wdays[d.dow]}</span>
         <span class="num text-xs font-semibold text-[#374151] mt-1 leading-none">${d.day}</span>
         <div class="mt-2 h-5 flex items-center justify-center">
           ${
             d.isNoSpend
-              ? `<span class="w-5 h-5 rounded-full border border-[#0A6C3B]/40 bg-white flex items-center justify-center text-[#0A6C3B]"><i data-lucide="check" class="w-3 h-3"></i></span>`
+              ? `<span class="w-5 h-5 rounded-full bg-[#0A6C3B] flex items-center justify-center text-white"><i data-lucide="check" class="w-3 h-3 stroke-[2.5]"></i></span>`
               : `<span class="num text-xs font-semibold text-[#111827] tracking-tighter">${formatMiniYen(d.variableTotal)}</span>`
           }
         </div>
@@ -283,59 +283,59 @@ export const renderHomeHTML = ({
         : ''
     }
 
-    <!-- Card 1: Airy White-Gradient Safe-to-Spend Hero -->
-    <section class="rounded-[24px] p-5 ${heroClass}" aria-label="あと使える金額">
+    <!-- Card 1: Rich Colored Safe-to-Spend Hero (Modern Typography + Crisp White Contrast) -->
+    <section class="rounded-[24px] p-5 text-white ${heroClass}" aria-label="あと使える金額">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-xs font-medium text-[#6B7280]">
+        <span class="text-xs font-medium text-white/80">
           ${formatDate(cycle.startDate).slice(5).replace('-', '/')} 〜 ${formatDate(cycle.endDate).slice(5).replace('-', '/')}・残り${daysInfo.daysLeft}日
         </span>
-        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-medium text-[#4B5563] hover:text-[#111827] transition-colors inline-flex items-center gap-0.5">
+        <button type="button" id="open-budget-mode-sheet-btn" class="text-xs font-medium text-white/90 hover:text-white transition-colors inline-flex items-center gap-0.5">
           <span>${modeLabel}</span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-[#9CA3AF]"></i>
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-white/75"></i>
         </button>
       </div>
 
-      <div class="mt-4 flex items-end justify-between gap-3">
+      <div class="mt-3.5 flex items-end justify-between gap-3">
         <div class="min-w-0">
-          <div class="text-xs font-medium text-[#6B7280]">実質あと使える金額</div>
-          <div class="num text-[34px] leading-tight font-bold tracking-tight mt-1 ${amountColor}">
+          <div class="text-xs font-medium text-white/80">実質あと使える金額</div>
+          <div class="num text-[34px] leading-tight font-bold tracking-tight mt-0.5 ${trueRemaining < 0 ? 'text-red-200' : 'text-white'}">
             ${formatCurrency(trueRemaining)}
           </div>
         </div>
-        <div class="text-right shrink-0 pb-1">
-          <div class="text-xs font-medium text-[#6B7280]">1日目安</div>
-          <div class="num text-xl font-bold ${dailyAccentColor} mt-0.5">${formatCurrency(dailyAllowance)}</div>
+        <div class="bg-black/15 px-3 py-1.5 rounded-xl text-right shrink-0">
+          <div class="text-xs font-medium text-white/75">1日目安</div>
+          <div class="num text-lg font-bold text-white leading-snug">${formatCurrency(dailyAllowance)}</div>
         </div>
       </div>
 
-      <!-- Thin Refined Progress Bar -->
-      <div class="mt-4 bg-[#EEF0F4] rounded-full h-1.5 overflow-hidden">
-        <div class="h-full ${progressColor} rounded-full transition-all duration-500" style="width: ${pct}%;"></div>
-      </div>
-
-      <!-- 3-Column Breakdown (High Typographic Contrast) -->
-      <div class="mt-4 pt-4 border-t border-[#F1F3F5] grid grid-cols-3 gap-3 text-left">
-        <div>
-          <div class="text-xs text-[#6B7280]">基準枠</div>
-          <div class="num text-[15px] font-semibold text-[#111827] mt-0.5">${formatCurrency(effectiveBudget)}</div>
-        </div>
-        <div>
-          <div class="text-xs text-[#6B7280]">変動費済</div>
-          <div class="num text-[15px] font-semibold text-[#111827] mt-0.5">-${formatCurrency(variableExpense)}</div>
-        </div>
-        <div>
-          <div class="text-xs text-[#6B7280]">${useReserves ? '確保・予定' : '予定出費'}</div>
-          <div class="num text-[15px] font-semibold text-[#111827] mt-0.5">-${formatCurrency(reservedAndCalendar)}</div>
-        </div>
-      </div>
-
-      <!-- Mocchi + Soft Tonal Speech Bubble -->
-      <div class="mt-4 pt-3.5 border-t border-[#F1F3F5] flex items-center gap-3">
-        <div class="mocchi-bubble flex-1 min-w-0 bg-[#F3F5F8] rounded-2xl px-4 py-2.5">
-          <p class="text-xs font-medium leading-relaxed text-[#374151]">${escapeHTML(mocchiLine)}</p>
+      <!-- Mocchi + Crisp White Speech Bubble -->
+      <div class="mt-3.5 flex items-center gap-3">
+        <div class="mocchi-bubble flex-1 min-w-0 bg-white/95 rounded-2xl px-4 py-2.5 shadow-xs">
+          <p class="text-xs font-semibold leading-relaxed text-[#1F2937]">${escapeHTML(mocchiLine)}</p>
         </div>
         <div class="shrink-0">
           ${renderMascotSVG(mascotMood, 'w-14 h-16')}
+        </div>
+      </div>
+
+      <!-- Thin Crisp Progress Bar -->
+      <div class="mt-3.5 bg-black/20 rounded-full h-1.5 overflow-hidden">
+        <div class="h-full bg-white rounded-full transition-all duration-500" style="width: ${pct}%;"></div>
+      </div>
+
+      <!-- 3-Column Breakdown -->
+      <div class="mt-3.5 pt-3.5 border-t border-white/15 grid grid-cols-3 gap-3 text-left">
+        <div>
+          <div class="text-xs text-white/75">基準枠</div>
+          <div class="num text-[15px] font-semibold text-white mt-0.5">${formatCurrency(effectiveBudget)}</div>
+        </div>
+        <div>
+          <div class="text-xs text-white/75">変動費済</div>
+          <div class="num text-[15px] font-semibold text-white mt-0.5">-${formatCurrency(variableExpense)}</div>
+        </div>
+        <div>
+          <div class="text-xs text-white/75">${useReserves ? '確保・予定' : '予定出費'}</div>
+          <div class="num text-[15px] font-semibold text-white mt-0.5">-${formatCurrency(reservedAndCalendar)}</div>
         </div>
       </div>
     </section>
@@ -364,15 +364,15 @@ export const renderHomeHTML = ({
       }
 
       <div class="grid grid-cols-2 gap-3">
-        <label class="cursor-pointer bg-[#F7F8FA] hover:bg-[#EFF1F5] active:scale-[0.98] rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
-          <i data-lucide="camera" class="w-5 h-5 text-[#374151] shrink-0"></i>
+        <label class="cursor-pointer bg-[#F3F5F8] hover:bg-[#EAECEF] active:scale-[0.98] rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all ${isLoading ? 'opacity-50 pointer-events-none' : ''}">
+          <i data-lucide="camera" class="w-5 h-5 text-[#111827] shrink-0"></i>
           <span class="text-sm font-semibold text-[#111827]">${imagePreviewUrl ? '撮り直す' : '写真で見せる'}</span>
           <input type="file" id="ai-camera-input" accept="image/*" capture="environment" class="hidden" ${isLoading ? 'disabled' : ''}>
         </label>
         <button type="button" id="ai-voice-btn" ${isLoading ? 'disabled' : ''} class="${
           isRecording
             ? 'bg-red-600 text-white mic-recording'
-            : 'bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B]'
+            : 'bg-[#E6F4EC] hover:bg-[#D5ECDF] text-[#0A6C3B]'
         } active:scale-[0.98] disabled:opacity-50 rounded-2xl py-3.5 px-3.5 flex items-center justify-center gap-2.5 transition-all">
           <i data-lucide="${isRecording ? 'square' : 'mic'}" class="w-5 h-5 shrink-0"></i>
           <span class="text-sm font-semibold">${isRecording ? '停止して相談' : '声で話す'}</span>
@@ -479,7 +479,7 @@ export const renderHomeHTML = ({
             <span class="num text-xs text-[#6B7280]">/ 残業0上限 ${formatCurrency(defense.zeroOvertimeHardCeiling)}</span>
           </div>
         </div>
-        <button type="button" id="open-salary-modal-btn" class="shrink-0 bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B] text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors">
+        <button type="button" id="open-salary-modal-btn" class="shrink-0 bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors">
           給料記録
         </button>
       </div>

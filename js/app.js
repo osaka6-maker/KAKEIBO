@@ -429,15 +429,14 @@ const renderNavHTML = () => {
     .map((item) => {
       if (item.isAction) {
         return `
-          <div class="w-1/5 flex items-end justify-center relative -mb-2">
-            <button type="button" id="nav-quick-add-btn" class="nav-dome-btn bg-[#0A6C3B] hover:bg-[#07532D] active:scale-95 text-white flex items-center justify-center transition-transform" aria-label="収支を記録">
-              <i data-lucide="plus" class="w-8 h-8 stroke-[2.4]"></i>
-            </button>
-          </div>`;
+          <div class="w-[24%] shrink-0"></div>
+          <button type="button" id="nav-quick-add-btn" class="nav-dome-btn bg-[#0A6C3B] hover:bg-[#07532D] text-white flex items-center justify-center transition-transform" aria-label="収支を記録">
+            <i data-lucide="plus" class="w-10 h-10 stroke-[2.4]"></i>
+          </button>`;
       }
       const isActive = activeTab === item.id;
       return `
-        <button class="nav-btn flex flex-col items-center justify-center w-1/5 py-1 transition-colors ${
+        <button class="nav-btn flex flex-col items-center justify-center w-[19%] py-1 transition-colors ${
           isActive ? 'text-[#0A6C3B]' : 'text-[#9CA3AF] hover:text-[#4B5563]'
         }" data-tab="${item.id}" aria-label="${item.label}">
           <i data-lucide="${item.icon}" class="w-5 h-5 mb-0.5"></i>

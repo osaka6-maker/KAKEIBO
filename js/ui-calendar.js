@@ -29,8 +29,8 @@ const formatCompactPlan = (amount) => {
 };
 
 const renderNoSpendIconHTML = () => `
-  <span class="w-5 h-5 rounded-full border border-[#0A6C3B]/40 bg-white flex items-center justify-center text-[#0A6C3B]" aria-label="支出ゼロの日">
-    <i data-lucide="check" class="w-3 h-3"></i>
+  <span class="w-5 h-5 rounded-full bg-[#0A6C3B] flex items-center justify-center text-white" aria-label="支出ゼロの日">
+    <i data-lucide="check" class="w-3 h-3 stroke-[2.5]"></i>
   </span>
 `;
 
