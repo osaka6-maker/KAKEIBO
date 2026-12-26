@@ -129,7 +129,7 @@ export const deleteWidgetFeedDoc = async (uid, feedToken) => {
 
 export const getWidgetFeedUrl = (uid, feedToken) => {
   if (!uid || !feedToken) return '';
-  return `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/users/${uid}/widgetFeed/${feedToken}`;
+  return `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/%28default%29/documents/users/${uid}/widgetFeed/${feedToken}`;
 };
 
 export { onAuthStateChanged, updateDoc };
