@@ -103,6 +103,9 @@ let isGasSyncing = false;
 let isTodoistSyncing = false;
 let lastTodoistAutoSyncAt = 0;
 let lastWidgetSyncHash = '';
+let lastWidgetSyncAtLabel = '';
+let lastSeenDateStr = formatDate(new Date());
+let isCreatingWidgetToken = false;
 let currentMocchiComment = null;
 let mocchiBubbleVisible = true;
 let mocchiAutoHideTimer = null;
@@ -316,6 +319,7 @@ const saveData = async () => {
   updateSyncIcon();
   try {
     await saveMainDoc(currentUser.uid, appData);
+    syncPixelWidgetSummary(getCurrentSummary(), true).catch(() => {});
   } catch (err) {
     console.error(err);
     showAlert('データの保存に失敗しました。通信状況をご確認ください。');
@@ -449,6 +453,8 @@ const syncPixelWidgetSummary = async (summary, force = false) => {
   const targetSummary = summary?.daysInfo?.isCurrentCycle ? summary : getRealtimeCurrentCycleSummary();
   let tokenCreated = false;
   if (!appData.v2Settings.widgetFeedToken || String(appData.v2Settings.widgetFeedToken).length < 24) {
+    if (isCreatingWidgetToken) return;
+    isCreatingWidgetToken = true;
     appData.v2Settings.widgetFeedToken = generateWidgetFeedToken();
     tokenCreated = true;
   }
@@ -457,6 +463,7 @@ const syncPixelWidgetSummary = async (summary, force = false) => {
   const remainingInt = Math.round(targetSummary.trueRemaining);
   const dailyInt = Math.round(targetSummary.dailyAllowance);
   const daysLeftInt = Math.max(0, Math.min(35, Math.round(Number(targetSummary.daysInfo.daysLeft) || 0)));
+  const updatedAtLabel = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const payload = {
     cycleLabel: targetSummary.cycle.label,
     remainingFree: remainingInt,
@@ -469,7 +476,7 @@ const syncPixelWidgetSummary = async (summary, force = false) => {
     smallTreatsTotal: Math.round(targetSummary.smallTreats.cycleTotal),
     savedThisMonth: Math.round(targetSummary.savedResistedTotal),
     status: targetSummary.status,
-    updatedAt: `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    updatedAt: updatedAtLabel
   };
 
   const hash = JSON.stringify({ ...payload, updatedAt: '', feedToken });
@@ -485,12 +492,21 @@ const syncPixelWidgetSummary = async (summary, force = false) => {
     dailyAllowanceText: dailyInt.toLocaleString('ja-JP'),
     daysLeft: daysLeftInt,
     status: payload.status,
-    updatedAt: payload.updatedAt
+    updatedAt: updatedAtLabel
   };
-  await saveWidgetFeedDoc(currentUser.uid, feedToken, feedPayload).catch((err) => {
+  try {
+    await saveWidgetFeedDoc(currentUser.uid, feedToken, feedPayload);
+    lastWidgetSyncAtLabel = updatedAtLabel;
+  } catch (err) {
     console.warn('Widget feed sync failed:', err?.message || err);
-  });
-  if (tokenCreated) await saveData();
+  }
+  if (tokenCreated) {
+    try {
+      await saveMainDoc(currentUser.uid, appData);
+    } finally {
+      isCreatingWidgetToken = false;
+    }
+  }
 };
 
 const renderHeaderHTML = (summary) => {
@@ -1426,7 +1442,8 @@ const updateView = () => {
         appData,
         currentUser,
         showMoMDiff,
-        isGasSyncing
+        isGasSyncing,
+        widgetSyncedAt: lastWidgetSyncAtLabel
       });
     }
   }
@@ -1647,8 +1664,20 @@ const syncTodoistShoppingList = async ({ silent = false } = {}) => {
 };
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && activeTab === 'todo') {
-    syncTodoistShoppingList({ silent: true });
+  if (document.visibilityState === 'visible') {
+    const todayStr = formatDate(new Date());
+    if (todayStr !== lastSeenDateStr) {
+      lastSeenDateStr = todayStr;
+      viewCycleDate = new Date();
+      selectedCalendarDate = todayStr;
+    }
+    if (currentUser && appData) {
+      updateView();
+      syncPixelWidgetSummary(getCurrentSummary(), true).catch(() => {});
+    }
+    if (activeTab === 'todo') {
+      syncTodoistShoppingList({ silent: true });
+    }
   }
 });
 

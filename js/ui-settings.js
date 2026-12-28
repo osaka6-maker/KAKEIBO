@@ -2,7 +2,7 @@ import { escapeHTML, formatCurrency } from './cycle.js';
 import { getGasWebAppUrl } from './config.js';
 import { getWidgetFeedUrl } from './firebase.js';
 
-export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyncing }) => {
+export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyncing, widgetSyncedAt = '' }) => {
   const gasUrl = getGasWebAppUrl(appData);
   const widgetFeedToken = appData.v2Settings?.widgetFeedToken || '';
   const widgetFeedUrl = currentUser ? getWidgetFeedUrl(currentUser.uid, widgetFeedToken) : '';
@@ -87,7 +87,7 @@ export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyn
       <header class="flex items-center justify-between gap-2">
         <div>
           <h3 class="text-base font-bold text-[#111827]">Pixel ウィジェット用 URL（KWGT）</h3>
-          <p class="text-xs text-[#6B7280] mt-0.5">リダイレクトなしの直接JSON（KWGTのグローバル変数「url」にそのまま貼れます）</p>
+          <p class="text-xs text-[#6B7280] mt-0.5">リダイレクトなしの直接JSON${widgetSyncedAt ? `・最終送信 ${escapeHTML(widgetSyncedAt)}` : ''}</p>
         </div>
       </header>
       <div class="space-y-2.5">
