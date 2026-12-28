@@ -169,7 +169,9 @@ const bonusUiState = {
   isRecording: false,
   isLoading: false,
   draftWishes: null,
-  recognition: null
+  recognition: null,
+  activePlanId: null,
+  chartView: 'budget'
 };
 
 const quickAddState = {
@@ -178,7 +180,8 @@ const quickAddState = {
   categoryId: null,
   paymentMethod: 'card',
   isSmallTreat: false,
-  date: formatDate(new Date())
+  date: formatDate(new Date()),
+  settlingCalEventId: null
 };
 
 const aiState = {
@@ -213,7 +216,8 @@ const modalState = {
   salary: { isOpen: false },
   budgetMode: { isOpen: false },
   visaReview: { isOpen: false, categoryDrafts: {} },
-  quickAi: { isOpen: false }
+  quickAi: { isOpen: false },
+  bonusUsage: { isOpen: false, itemId: null }
 };
 
 const INFO_HELP_TOPICS = {
@@ -302,9 +306,55 @@ const sanitizeAppData = () => {
   if (!appData.v2Settings.budgetMode) {
     appData.v2Settings.budgetMode = 'base_salary';
   }
+  if (!Array.isArray(appData.v2Settings.bonusPlans)) {
+    if (appData.v2Settings.bonusPlan && Array.isArray(appData.v2Settings.bonusPlan.items)) {
+      const legacy = appData.v2Settings.bonusPlan;
+      const now = new Date();
+      appData.v2Settings.bonusPlans = [
+        {
+          id: legacy.id || generateUUID(),
+          label: legacy.label || `${now.getFullYear()}年${now.getMonth() + 1}月 賞与`,
+          date: legacy.date || formatDate(now),
+          totalAmount: Number(legacy.totalAmount) || 0,
+          headline: legacy.headline || '',
+          rule: legacy.rule || '',
+          wishes: legacy.wishes || '',
+          items: legacy.items.map((it) => ({
+            ...it,
+            usages: Array.isArray(it.usages) ? it.usages : []
+          })),
+          updatedAt: legacy.updatedAt || new Date().toISOString()
+        }
+      ];
+    } else {
+      appData.v2Settings.bonusPlans = [];
+    }
+  } else {
+    appData.v2Settings.bonusPlans.forEach((p) => {
+      if (!Array.isArray(p.items)) p.items = [];
+      p.items.forEach((it) => {
+        if (!Array.isArray(it.usages)) it.usages = [];
+      });
+    });
+  }
+  if (!bonusUiState.activePlanId && appData.v2Settings.bonusPlans.length > 0) {
+    bonusUiState.activePlanId = appData.v2Settings.bonusPlans[0].id;
+  }
   if (appData.v2Settings.gasWebAppUrl) {
     setGasWebAppUrl(appData.v2Settings.gasWebAppUrl);
   }
+};
+
+const getActiveBonusPlan = () => {
+  const plans = appData?.v2Settings?.bonusPlans || [];
+  if (!plans.length) return null;
+  return plans.find((p) => String(p.id) === String(bonusUiState.activePlanId)) || plans[0];
+};
+
+const syncLegacyBonusPlan = () => {
+  if (!appData?.v2Settings) return;
+  const active = getActiveBonusPlan();
+  if (active) appData.v2Settings.bonusPlan = active;
 };
 
 const getCategoryName = (id) => {
@@ -1254,6 +1304,56 @@ const renderModals = () => {
                 <button type="button" id="cancel-edit-cal-btn" class="flex-1 bg-slate-100 py-3 rounded-xl font-bold text-sm text-slate-700">キャンセル</button>
                 <button type="submit" class="flex-1 bg-[#0b6e4f] text-white py-3 rounded-xl font-bold text-sm">保存する</button>
               </div>
+              <button type="button" class="del-cal-event-btn w-full py-2.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors" data-id="${escapeHTML(ev.id)}">
+                この出費予定を削除する
+              </button>
+            </form>
+          </article>
+        </div>`;
+    }
+  }
+
+  if (modalState.bonusUsage.isOpen && appData) {
+    const activePlan = getActiveBonusPlan();
+    const bItem = activePlan?.items?.find((i) => String(i.id) === String(modalState.bonusUsage.itemId));
+    if (activePlan && bItem) {
+      const usages = Array.isArray(bItem.usages) ? bItem.usages : [];
+      const actualSoFar = usages.reduce((s, u) => s + (Number(u.amount) || 0), 0);
+      const remain = Math.max(0, (Number(bItem.amount) || 0) - actualSoFar);
+      const defaultAmt = remain > 0 ? remain : Number(bItem.amount) || 0;
+      const isSavingsLike = /貯蓄|防衛|投資|NISA|クッション/.test(String(bItem.name || ''));
+      html += `
+        <div role="dialog" aria-modal="true" class="fixed inset-0 bg-[#111827]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center z-50 sm:p-4">
+          <article class="bg-white rounded-t-3xl sm:rounded-2xl p-5 pb-safe w-full max-w-sm shadow-2xl space-y-4">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-[#0A6C3B]">${escapeHTML(activePlan.label || '賞与')}・実績を記録</div>
+                <h3 class="font-bold text-lg text-[#111827] truncate mt-0.5">${escapeHTML(bItem.name)}</h3>
+                <div class="text-xs text-[#6B7280] num mt-0.5">予算 ${formatCurrency(bItem.amount)} / これまで ${formatCurrency(actualSoFar)}</div>
+              </div>
+              <button type="button" id="close-bonus-usage-btn" class="p-1.5 text-[#9CA3AF] hover:text-[#111827]"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form id="add-bonus-usage-form" class="space-y-3.5">
+              <input type="hidden" id="bonus-usage-item-id" value="${escapeHTML(bItem.id)}">
+              <div>
+                <label class="block text-xs font-semibold text-[#6B7280] mb-1">実際に使った・振替した金額（円）</label>
+                <div class="relative">
+                  <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9CA3AF] text-xl font-bold">¥</span>
+                  <input type="number" id="bonus-usage-amount" inputmode="numeric" min="1" value="${defaultAmt}" class="num w-full pl-9 pr-3 py-3 rounded-xl text-2xl font-bold bg-[#F7F8FA] text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#0A6C3B]" required>
+                </div>
+              </div>
+              <div class="grid grid-cols-12 gap-2">
+                <input type="date" id="bonus-usage-date" value="${formatDate(new Date())}" class="col-span-5 p-3 rounded-xl text-xs font-medium bg-[#F7F8FA] text-[#111827]" required>
+                <input type="text" id="bonus-usage-memo" placeholder="内容メモ（例：楽天ふるさと納税）" class="col-span-7 p-3 rounded-xl text-xs bg-[#F7F8FA] text-[#111827]">
+              </div>
+              <label class="flex items-center gap-2.5 text-xs font-medium text-[#374151]">
+                <input type="checkbox" id="bonus-usage-add-special" class="w-4 h-4 rounded text-[#0A6C3B]" ${isSavingsLike ? '' : 'checked'}>
+                <span>年次の「特別支出」にも同時反映する</span>
+              </label>
+              <div class="flex gap-2.5 pt-1">
+                <button type="button" id="cancel-bonus-usage-btn" class="flex-1 bg-[#F7F8FA] py-3 rounded-xl font-semibold text-sm text-[#374151]">キャンセル</button>
+                <button type="submit" class="flex-1 bg-[#0A6C3B] hover:bg-[#07532D] text-white py-3 rounded-xl font-semibold text-sm">実績を保存</button>
+              </div>
             </form>
           </article>
         </div>`;
@@ -1487,13 +1587,49 @@ const executeBonusPlanGeneration = async ({ bonusAmount, wishes, mode }) => {
     specialTransactions: appData.specialTransactions || []
   });
 
+  const upsertGeneratedBonusPlan = (rawPlan) => {
+    const now = new Date();
+    const plans = appData.v2Settings.bonusPlans || [];
+    const existing = getActiveBonusPlan();
+    const normalizedItems = (rawPlan.items || []).map((it) => ({
+      ...it,
+      id: it.id || generateUUID(),
+      usages: Array.isArray(it.usages) ? it.usages : []
+    }));
+    if (existing) {
+      existing.totalAmount = Number(rawPlan.totalAmount) || bonusAmount;
+      existing.headline = rawPlan.headline || '';
+      existing.rule = rawPlan.rule || '';
+      existing.wishes = wishes;
+      existing.items = normalizedItems;
+      existing.updatedAt = now.toISOString();
+      bonusUiState.activePlanId = existing.id;
+    } else {
+      const created = {
+        id: generateUUID(),
+        label: `${now.getFullYear()}年${now.getMonth() + 1}月 賞与`,
+        date: formatDate(now),
+        totalAmount: Number(rawPlan.totalAmount) || bonusAmount,
+        headline: rawPlan.headline || '',
+        rule: rawPlan.rule || '',
+        wishes,
+        items: normalizedItems,
+        updatedAt: now.toISOString()
+      };
+      plans.unshift(created);
+      appData.v2Settings.bonusPlans = plans;
+      bonusUiState.activePlanId = created.id;
+    }
+    syncLegacyBonusPlan();
+  };
+
   if (mode === 'ai' && getGasWebAppUrl(appData)) {
     bonusUiState.isLoading = true;
     bonusUiState.draftWishes = wishes;
     updateView();
     try {
       const aiPlan = await askMocchiBonusPlan({ appData, summary, furusato, bonusAmount, wishes });
-      appData.v2Settings.bonusPlan = { ...aiPlan, wishes, updatedAt: new Date().toISOString() };
+      upsertGeneratedBonusPlan(aiPlan);
       bonusUiState.draftWishes = null;
       await saveData();
     } catch (err) {
@@ -1506,7 +1642,7 @@ const executeBonusPlanGeneration = async ({ bonusAmount, wishes, mode }) => {
   }
 
   const plan = buildDefaultBonusPlan({ bonusAmount, summary, furusato });
-  appData.v2Settings.bonusPlan = { ...plan, wishes, updatedAt: new Date().toISOString() };
+  upsertGeneratedBonusPlan(plan);
   bonusUiState.draftWishes = null;
   await saveData();
   updateView();
@@ -1974,6 +2110,50 @@ document.body.addEventListener('click', async (e) => {
     if (ev) await updateCalendarEventDoc(currentUser.uid, ev.id, { included: ev.included === false });
     return;
   }
+  const delCalBtn = e.target.closest('.del-cal-event-btn');
+  if (delCalBtn && currentUser) {
+    const evId = delCalBtn.dataset.id;
+    const ev = calendarEvents.find((c) => String(c.id) === String(evId));
+    showConfirm(`「${ev?.title || 'この予定'}」を出費予定から削除しますか？`, async () => {
+      try {
+        await updateCalendarEventDoc(currentUser.uid, evId, { is_deleted: true });
+        calendarEvents = calendarEvents.map((c) =>
+          String(c.id) === String(evId) ? { ...c, is_deleted: true } : c
+        );
+        modalState.editCalEvent = { isOpen: false, eventId: null };
+        updateView();
+        syncPixelWidgetSummary(getCurrentSummary(), true).catch(() => {});
+      } catch (err) {
+        console.error('Calendar event delete failed:', err);
+        showAlert('予定の削除に失敗しました。通信状況をご確認ください。');
+      }
+    });
+    return;
+  }
+
+  const settleCalBtn = e.target.closest('.settle-cal-event-btn');
+  if (settleCalBtn && currentUser) {
+    const evId = settleCalBtn.dataset.id;
+    const ev = calendarEvents.find((c) => String(c.id) === String(evId));
+    if (ev) {
+      quickAddState.isOpen = true;
+      quickAddState.type = 'expense';
+      quickAddState.categoryId = null;
+      quickAddState.isSmallTreat = false;
+      quickAddState.date = formatDate(new Date());
+      quickAddState.settlingCalEventId = ev.id;
+      renderModals();
+      setTimeout(() => {
+        const amtEl = document.getElementById('qa-amount');
+        const memoEl = document.getElementById('qa-memo');
+        if (amtEl && Number(ev.estimatedAmount) > 0) amtEl.value = String(ev.estimatedAmount);
+        if (memoEl) memoEl.value = ev.title || '';
+        amtEl?.focus();
+      }, 60);
+    }
+    return;
+  }
+
   const editCalBtn = e.target.closest('.edit-cal-amount-btn');
   if (editCalBtn && currentUser) {
     modalState.editCalEvent = { isOpen: true, eventId: editCalBtn.dataset.id };
@@ -2376,9 +2556,81 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
+  // Multi-Bonus Selector, Donut Chart Mode & Actual Usage Modals
+  const selectBonusPlanBtn = e.target.closest('.select-bonus-plan-btn');
+  if (selectBonusPlanBtn) {
+    bonusUiState.activePlanId = selectBonusPlanBtn.dataset.id;
+    bonusUiState.draftWishes = null;
+    syncLegacyBonusPlan();
+    updateView();
+    return;
+  }
+
+  if (e.target.closest('#new-bonus-plan-btn')) {
+    const now = new Date();
+    const defaultLabel = `${now.getFullYear()}年${now.getMonth() + 1}月 賞与`;
+    const label = prompt('新しいボーナスの名前を入力してください（例：2027年夏 賞与）', defaultLabel);
+    if (label && label.trim()) {
+      const created = {
+        id: generateUUID(),
+        label: label.trim(),
+        date: formatDate(now),
+        totalAmount: 200000,
+        headline: '',
+        rule: '',
+        wishes: '',
+        items: [],
+        updatedAt: now.toISOString()
+      };
+      if (!Array.isArray(appData.v2Settings.bonusPlans)) appData.v2Settings.bonusPlans = [];
+      appData.v2Settings.bonusPlans.unshift(created);
+      bonusUiState.activePlanId = created.id;
+      bonusUiState.draftWishes = '';
+      syncLegacyBonusPlan();
+      await saveData();
+      updateView();
+    }
+    return;
+  }
+
+  const bonusChartViewBtn = e.target.closest('.bonus-chart-view-btn');
+  if (bonusChartViewBtn) {
+    bonusUiState.chartView = bonusChartViewBtn.dataset.view === 'actual' ? 'actual' : 'budget';
+    updateView();
+    return;
+  }
+
+  const openBonusUsageBtn = e.target.closest('.open-bonus-usage-btn');
+  if (openBonusUsageBtn) {
+    modalState.bonusUsage = { isOpen: true, itemId: openBonusUsageBtn.dataset.id };
+    renderModals();
+    setTimeout(() => document.getElementById('bonus-usage-amount')?.focus(), 80);
+    return;
+  }
+  if (e.target.closest('#close-bonus-usage-btn') || e.target.closest('#cancel-bonus-usage-btn')) {
+    modalState.bonusUsage = { isOpen: false, itemId: null };
+    renderModals();
+    return;
+  }
+
+  const delBonusUsageBtn = e.target.closest('.del-bonus-usage-btn');
+  if (delBonusUsageBtn) {
+    const plan = getActiveBonusPlan();
+    const item = plan?.items?.find((i) => String(i.id) === String(delBonusUsageBtn.dataset.itemId));
+    if (item && Array.isArray(item.usages)) {
+      item.usages = item.usages.filter((u) => String(u.id) !== String(delBonusUsageBtn.dataset.usageId));
+      const newSum = item.usages.reduce((s, u) => s + (Number(u.amount) || 0), 0);
+      item.done = Number(item.amount) > 0 && newSum >= Number(item.amount);
+      syncLegacyBonusPlan();
+      await saveData();
+      updateView();
+    }
+    return;
+  }
+
   // Push Bonus Plan items as actionable tasks into KAKEIBO & Todoist!
   if (e.target.closest('#bonus-push-todoist-btn')) {
-    const plan = appData.v2Settings.bonusPlan;
+    const plan = getActiveBonusPlan();
     const targets = (plan?.items || []).filter((it) => !it.done && Number(it.amount) > 0);
     if (!targets.length) {
       showAlert('未完了の配分枠がありません。');
@@ -2423,7 +2675,7 @@ document.body.addEventListener('click', async (e) => {
 
   // Apply Bonus Plan to Special Expenses & Furusato Tracker!
   if (e.target.closest('#bonus-apply-kakeibo-btn')) {
-    const plan = appData.v2Settings.bonusPlan;
+    const plan = getActiveBonusPlan();
     const items = plan?.items || [];
     if (!items.length) return;
 
@@ -2479,7 +2731,7 @@ document.body.addEventListener('click', async (e) => {
   // Bonus Allocation Plan Item Controls
   const editBonusItemBtn = e.target.closest('.edit-bonus-item-btn');
   if (editBonusItemBtn) {
-    const plan = appData.v2Settings.bonusPlan;
+    const plan = getActiveBonusPlan();
     const item = plan?.items?.find((i) => String(i.id) === String(editBonusItemBtn.dataset.id));
     if (item) {
       const next = prompt(`「${item.name}」の割り振り金額（円）を入力してください`, String(item.amount || 0));
@@ -2487,6 +2739,7 @@ document.body.addEventListener('click', async (e) => {
         const parsed = parseInt(next.replace(/,/g, ''), 10);
         if (!isNaN(parsed) && parsed >= 0) {
           item.amount = parsed;
+          syncLegacyBonusPlan();
           await saveData();
           updateView();
         }
@@ -2495,12 +2748,14 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
   const delBonusItemBtn = e.target.closest('.del-bonus-item-btn');
-  if (delBonusItemBtn && appData.v2Settings.bonusPlan?.items) {
-    appData.v2Settings.bonusPlan.items = appData.v2Settings.bonusPlan.items.filter(
-      (i) => String(i.id) !== String(delBonusItemBtn.dataset.id)
-    );
-    await saveData();
-    updateView();
+  if (delBonusItemBtn) {
+    const plan = getActiveBonusPlan();
+    if (plan?.items) {
+      plan.items = plan.items.filter((i) => String(i.id) !== String(delBonusItemBtn.dataset.id));
+      syncLegacyBonusPlan();
+      await saveData();
+      updateView();
+    }
     return;
   }
 
@@ -2623,8 +2878,10 @@ document.body.addEventListener('submit', async (e) => {
     if (isNaN(amount) || amount <= 0) return;
     if (!quickAddState.categoryId) { showAlert('カテゴリを選択してください。'); return; }
     const category = appData.categories.find((c) => String(c.id) === String(quickAddState.categoryId));
+    const newExpId = generateUUID();
+    const settlingCalId = quickAddState.settlingCalEventId;
     appData.expenses.push({
-      id: generateUUID(),
+      id: newExpId,
       date,
       categoryId: category ? category.id : quickAddState.categoryId,
       amount,
@@ -2636,6 +2893,20 @@ document.body.addEventListener('submit', async (e) => {
     quickAddState.isOpen = false;
     quickAddState.categoryId = null;
     quickAddState.isSmallTreat = false;
+    quickAddState.settlingCalEventId = null;
+    if (settlingCalId && currentUser) {
+      const settledAt = new Date().toISOString();
+      updateCalendarEventDoc(currentUser.uid, settlingCalId, {
+        included: false,
+        settledExpenseId: newExpId,
+        settledAt
+      }).catch((err) => console.warn('Calendar settle failed:', err));
+      calendarEvents = calendarEvents.map((c) =>
+        String(c.id) === String(settlingCalId)
+          ? { ...c, included: false, settledExpenseId: newExpId, settledAt }
+          : c
+      );
+    }
     await saveData();
     updateView();
     return;
@@ -2678,12 +2949,70 @@ document.body.addEventListener('submit', async (e) => {
     const name = document.getElementById('new-bonus-item-name')?.value?.trim();
     const amount = parseInt(document.getElementById('new-bonus-item-amt')?.value, 10);
     if (!name || isNaN(amount) || amount < 0) return;
-    if (!appData.v2Settings.bonusPlan) {
-      appData.v2Settings.bonusPlan = { totalAmount: amount, headline: '', rule: '', items: [] };
+    let plan = getActiveBonusPlan();
+    if (!plan) {
+      const now = new Date();
+      plan = {
+        id: generateUUID(),
+        label: `${now.getFullYear()}年${now.getMonth() + 1}月 賞与`,
+        date: formatDate(now),
+        totalAmount: amount,
+        headline: '',
+        rule: '',
+        wishes: '',
+        items: []
+      };
+      appData.v2Settings.bonusPlans.unshift(plan);
+      bonusUiState.activePlanId = plan.id;
     }
-    appData.v2Settings.bonusPlan.items.push({ id: generateUUID(), name, amount, note: '', done: false });
+    plan.items.push({ id: generateUUID(), name, amount, note: '', done: false, usages: [] });
+    syncLegacyBonusPlan();
     await saveData();
     updateView();
+    return;
+  }
+
+  if (e.target.id === 'add-bonus-usage-form') {
+    const itemId = document.getElementById('bonus-usage-item-id')?.value;
+    const amount = parseInt(document.getElementById('bonus-usage-amount')?.value, 10);
+    const date = document.getElementById('bonus-usage-date')?.value || formatDate(new Date());
+    const memo = document.getElementById('bonus-usage-memo')?.value?.trim() || '';
+    const addSpecial = Boolean(document.getElementById('bonus-usage-add-special')?.checked);
+    if (!itemId || isNaN(amount) || amount <= 0) return;
+
+    const plan = getActiveBonusPlan();
+    const item = plan?.items?.find((i) => String(i.id) === String(itemId));
+    if (item) {
+      if (!Array.isArray(item.usages)) item.usages = [];
+      item.usages.push({ id: generateUUID(), date, amount, memo: memo || item.name });
+      const totalUsed = item.usages.reduce((s, u) => s + (Number(u.amount) || 0), 0);
+      if (Number(item.amount) > 0 && totalUsed >= Number(item.amount)) {
+        item.done = true;
+      }
+      if (String(item.name || '').includes('ふるさと納税')) {
+        if (!appData.v2Settings.furusatoConfig) {
+          appData.v2Settings.furusatoConfig = { estimatedAnnualBonus: 0, otherDeductions: 0, donatedThisYear: 0 };
+        }
+        appData.v2Settings.furusatoConfig.donatedThisYear =
+          (Number(appData.v2Settings.furusatoConfig.donatedThisYear) || 0) + amount;
+      }
+      if (addSpecial) {
+        const dParts = date.split('-').map(Number);
+        appData.specialTransactions.push({
+          id: generateUUID(),
+          year: dParts[0] || yearlyState.year,
+          month: dParts[1] || new Date().getMonth() + 1,
+          type: 'expense',
+          name: `ボーナス実績：${memo || item.name}`,
+          amount,
+          memo: `${plan.label || '賞与'}（${item.name}）`
+        });
+      }
+      syncLegacyBonusPlan();
+      modalState.bonusUsage = { isOpen: false, itemId: null };
+      await saveData();
+      updateView();
+    }
     return;
   }
 
@@ -3011,9 +3340,11 @@ document.body.addEventListener('change', async (e) => {
   }
 
   if (e.target.classList.contains('bonus-item-done')) {
-    const item = appData.v2Settings.bonusPlan?.items?.find((i) => String(i.id) === String(e.target.dataset.id));
+    const plan = getActiveBonusPlan();
+    const item = plan?.items?.find((i) => String(i.id) === String(e.target.dataset.id));
     if (item) {
       item.done = e.target.checked;
+      syncLegacyBonusPlan();
       await saveData();
       updateView();
     }
@@ -3299,6 +3630,61 @@ document.body.addEventListener(
     renderModals();
     if (document.getElementById('qa-amount')) document.getElementById('qa-amount').value = amt;
     if (document.getElementById('qa-memo')) document.getElementById('qa-memo').value = memo;
+  },
+  { passive: true }
+);
+
+// Horizontal swipe between Main Tabs (ホーム ⇔ カレンダー ⇔ 明細 ⇔ 分析)
+const MAIN_SWIPE_TABS = ['home', 'calendar', 'history', 'yearly'];
+let tabSwipeStart = null;
+const isAnyModalOpen = () =>
+  quickAddState.isOpen ||
+  Object.values(modalState).some((m) => m && m.isOpen);
+
+document.body.addEventListener(
+  'touchstart',
+  (e) => {
+    if (isAnyModalOpen() || !MAIN_SWIPE_TABS.includes(activeTab)) {
+      tabSwipeStart = null;
+      return;
+    }
+    if (e.touches.length !== 1) return;
+    const tgt = e.target;
+    if (
+      tgt.closest('input, textarea, select, [data-no-tab-swipe], .overflow-x-auto, svg') ||
+      !tgt.closest('#main-content')
+    ) {
+      tabSwipeStart = null;
+      return;
+    }
+    tabSwipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  },
+  { passive: true }
+);
+
+document.body.addEventListener(
+  'touchend',
+  (e) => {
+    if (!tabSwipeStart || isAnyModalOpen()) return;
+    const t = e.changedTouches?.[0];
+    const start = tabSwipeStart;
+    tabSwipeStart = null;
+    if (!t || Date.now() - start.t > 700) return;
+
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+
+    const curIdx = MAIN_SWIPE_TABS.indexOf(activeTab);
+    if (curIdx === -1) return;
+    const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+    if (nextIdx < 0 || nextIdx >= MAIN_SWIPE_TABS.length) return;
+
+    activeTab = MAIN_SWIPE_TABS[nextIdx];
+    if (activeTab === 'home') refreshMocchiComment();
+    updateView();
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) mainEl.scrollTop = 0;
   },
   { passive: true }
 );

@@ -72,9 +72,9 @@ export const renderCalendarHTML = ({ summary, calendarEvents, selectedDate, getC
       const dowColor =
         d.dow === 0 ? 'text-red-500' : d.dow === 6 ? 'text-blue-600' : 'text-[#374151]';
 
-      const activeUpcoming = d.upcomingEvents.filter((ev) => ev.included !== false);
+      const activeUpcoming = d.upcomingEvents.filter((ev) => ev.included !== false && !ev.settledExpenseId);
       const upcomingTotal = activeUpcoming.reduce((s, ev) => s + (Number(ev.estimatedAmount) || 0), 0);
-      const hasAnyUpcoming = d.upcomingEvents.length > 0;
+      const hasAnyUpcoming = activeUpcoming.length > 0;
 
       let cellBg = 'bg-[#F7F8FA] hover:bg-[#EFF1F5]';
       if (d.isFuture && hasAnyUpcoming) {
@@ -124,15 +124,23 @@ export const renderCalendarHTML = ({ summary, calendarEvents, selectedDate, getC
   const renderPlanRows = (events) =>
     events
       .map((ev) => {
-        const included = ev.included !== false;
+        const isSettled = Boolean(ev.settledExpenseId);
+        const included = !isSettled && ev.included !== false;
         return `
-          <div class="py-3 px-4 bg-[#FEF8EB] rounded-2xl flex items-center justify-between gap-2.5">
+          <div class="py-3 px-4 ${isSettled ? 'bg-[#EFF7F2]' : 'bg-[#FEF8EB]'} rounded-2xl flex items-center justify-between gap-2">
             <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-amber-700">${escapeHTML(formatDateJapanese(ev.date))} の出費予定</div>
-              <div class="text-sm font-semibold text-[#111827] truncate mt-0.5">${escapeHTML(ev.title)}</div>
+              <div class="text-xs font-medium ${isSettled ? 'text-[#0A6C3B]' : 'text-amber-700'}">
+                ${escapeHTML(formatDateJapanese(ev.date))}${isSettled ? ' ・ 実績記録済' : ' の出費予定'}
+              </div>
+              <div class="text-sm font-semibold ${isSettled || !included ? 'text-[#9CA3AF] line-through' : 'text-[#111827]'} truncate mt-0.5">${escapeHTML(ev.title)}</div>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button type="button" class="edit-cal-amount-btn h-8 num text-sm font-semibold px-2.5 rounded-lg bg-white flex items-center gap-1.5 shadow-xs ${
+            <div class="flex items-center gap-1 shrink-0">
+              ${
+                !isSettled
+                  ? `<button type="button" class="settle-cal-event-btn h-8 px-2.5 rounded-lg bg-[#0A6C3B] hover:bg-[#07532D] text-white text-xs font-semibold transition-colors" data-id="${escapeHTML(ev.id)}">実績記録</button>`
+                  : ''
+              }
+              <button type="button" class="edit-cal-amount-btn h-8 num text-sm font-semibold px-2 rounded-lg bg-white flex items-center gap-1 shadow-xs ${
                 included ? 'text-amber-800 hover:bg-amber-50' : 'text-[#9CA3AF] line-through'
               }" data-id="${escapeHTML(ev.id)}">
                 <span>${formatCurrency(ev.estimatedAmount || 0)}</span>
@@ -142,6 +150,9 @@ export const renderCalendarHTML = ({ summary, calendarEvents, selectedDate, getC
                 included ? 'text-[#0A6C3B] hover:bg-white/70' : 'text-[#9CA3AF] hover:bg-white/70'
               }" data-id="${escapeHTML(ev.id)}" aria-label="見込み出費に含める切替">
                 <i data-lucide="${included ? 'eye' : 'eye-off'}" class="w-4 h-4 pointer-events-none"></i>
+              </button>
+              <button type="button" class="del-cal-event-btn w-8 h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-red-600 hover:bg-white/70" data-id="${escapeHTML(ev.id)}" aria-label="予定を削除">
+                <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
               </button>
             </div>
           </div>`;

@@ -367,21 +367,67 @@ export const computeReservesStatus = (reserves = [], cycleExpenses = [], cycleRe
   };
 };
 
-export const computeCalendarRadar = (calendarEvents = [], cycle, todayInput = new Date()) => {
+export const computeCalendarRadar = (
+  calendarEvents = [],
+  cycle,
+  todayInput = new Date(),
+  cycleExpenses = []
+) => {
   const today = parseLocalDate(todayInput);
+  const todayKey = formatDate(today);
   const cycleEnd = parseLocalDate(cycle.endDate);
   const in30Days = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
 
-  const activeEvents = (calendarEvents || [])
+  // Sum actual variable spending already recorded on each date (to prevent double counting on event day!)
+  const spentByDate = {};
+  (cycleExpenses || []).forEach((e) => {
+    if (!e || e.is_deleted || !e.date) return;
+    if (e.type !== 'expense' && e.type !== 'variable') return;
+    const k = formatDate(e.date);
+    spentByDate[k] = (spentByDate[k] || 0) + (Number(e.amount) || 0);
+  });
+
+  const rawActive = (calendarEvents || [])
     .filter((ev) => ev && ev.date && !ev.is_deleted)
-    .map((ev) => ({
-      ...ev,
-      parsedDate: parseLocalDate(ev.date),
-      estimatedAmount: Number(ev.estimatedAmount) || 0,
-      included: ev.included !== false
-    }))
+    .map((ev) => {
+      const dateKey = formatDate(ev.date);
+      const isSettled = Boolean(ev.settledExpenseId);
+      const estimatedAmount = Number(ev.estimatedAmount) || 0;
+      return {
+        ...ev,
+        dateKey,
+        parsedDate: parseLocalDate(ev.date),
+        estimatedAmount,
+        isSettled,
+        included: !isSettled && ev.included !== false
+      };
+    })
     .filter((ev) => ev.parsedDate >= today && ev.parsedDate <= in30Days)
     .sort((a, b) => a.parsedDate - b.parsedDate);
+
+  // For events occurring TODAY (or dates with actual variable spend already recorded),
+  // automatically offset planned amounts by the actual variable spend recorded on that day
+  // so recording the real expense (manual or VISA auto) never double-counts!
+  const remainingOffsetByDate = { ...spentByDate };
+  const activeEvents = rawActive.map((ev) => {
+    if (!ev.included || ev.estimatedAmount <= 0) {
+      return {
+        ...ev,
+        autoOffsetAmount: 0,
+        effectiveAmount: 0
+      };
+    }
+    const availableActual = ev.dateKey === todayKey ? remainingOffsetByDate[ev.dateKey] || 0 : 0;
+    const offset = Math.min(ev.estimatedAmount, availableActual);
+    if (offset > 0) {
+      remainingOffsetByDate[ev.dateKey] = Math.max(0, availableActual - offset);
+    }
+    return {
+      ...ev,
+      autoOffsetAmount: offset,
+      effectiveAmount: Math.max(0, ev.estimatedAmount - offset)
+    };
+  });
 
   const inCycleEvents = activeEvents.filter((ev) => ev.parsedDate <= cycleEnd);
   const nextCycleEvents = activeEvents.filter((ev) => ev.parsedDate > cycleEnd);
@@ -390,8 +436,8 @@ export const computeCalendarRadar = (calendarEvents = [], cycle, todayInput = ne
     activeEvents,
     inCycleEvents,
     nextCycleEvents,
-    inCycleTotal: inCycleEvents.filter((ev) => ev.included).reduce((s, ev) => s + ev.estimatedAmount, 0),
-    next30DaysTotal: activeEvents.filter((ev) => ev.included).reduce((s, ev) => s + ev.estimatedAmount, 0)
+    inCycleTotal: inCycleEvents.reduce((s, ev) => s + (ev.effectiveAmount || 0), 0),
+    next30DaysTotal: activeEvents.reduce((s, ev) => s + (ev.effectiveAmount || 0), 0)
   };
 };
 
@@ -536,7 +582,7 @@ export const computeCockpitSummary = ({
   const reservesConfig = useReserves ? appData?.v2Settings?.monthlyReserves || [] : [];
   const cycleOverrides = appData?.v2Settings?.reserveOverridesByCycle?.[cycle.key] || {};
   const reserves = computeReservesStatus(reservesConfig, cycleExpenses, cycleOverrides, appData.categories);
-  const calendar = computeCalendarRadar(calendarEvents, cycle, today);
+  const calendar = computeCalendarRadar(calendarEvents, cycle, today, cycleExpenses);
   const smallTreats = computeSmallTreatsStats(
     cycleExpenses,
     appData.categories,

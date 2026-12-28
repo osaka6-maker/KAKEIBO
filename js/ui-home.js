@@ -295,31 +295,54 @@ export const renderHomeHTML = ({
     ? calendar.activeEvents
         .slice(0, 6)
         .map((ev) => {
+          const isSettled = Boolean(ev.isSettled || ev.settledExpenseId);
+          const autoOffset = Number(ev.autoOffsetAmount) || 0;
+          const effAmt = Number(ev.effectiveAmount ?? ev.estimatedAmount) || 0;
+          const statusNote = isSettled
+            ? `<span class="text-xs font-semibold text-[#0A6C3B]">実績記録済（二重計上なし）</span>`
+            : autoOffset > 0
+              ? `<span class="text-xs font-medium text-[#0A6C3B] num">${effAmt === 0 ? '本日支出で自動消込済' : `本日支出 -${formatCurrency(autoOffset)}反映 / 残${formatCurrency(effAmt)}`}</span>`
+              : '';
           return `
-            <div class="py-3 border-b border-[#F1F3F5] last:border-0 flex items-center justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <div class="text-xs text-[#6B7280]">${escapeHTML(formatDateJapanese(ev.date))}</div>
-                <div class="text-sm font-semibold text-[#111827] truncate mt-0.5">${escapeHTML(ev.title)}</div>
-              </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <button type="button" class="edit-cal-amount-btn h-8 num text-sm font-semibold px-2.5 rounded-lg bg-[#F7F8FA] hover:bg-[#ECEFF3] flex items-center gap-1.5 transition-colors ${
-                  ev.included ? 'text-[#111827]' : 'text-[#9CA3AF] line-through'
-                }" data-id="${escapeHTML(ev.id)}">
-                  <span>${formatCurrency(ev.estimatedAmount)}</span>
-                  <i data-lucide="pencil" class="w-3.5 h-3.5 pointer-events-none text-[#9CA3AF]"></i>
-                </button>
-                <button type="button" class="toggle-cal-include-btn w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                  ev.included
-                    ? 'text-[#0A6C3B] hover:bg-[#EFF7F2]'
-                    : 'text-[#9CA3AF] hover:bg-[#F7F8FA]'
-                }" data-id="${escapeHTML(ev.id)}" aria-label="控除対象切替">
-                  <i data-lucide="${ev.included ? 'eye' : 'eye-off'}" class="w-4 h-4 pointer-events-none"></i>
-                </button>
+            <div class="py-3 border-b border-[#F1F3F5] last:border-0 space-y-2">
+              <div class="flex items-center justify-between gap-2.5">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span class="text-xs text-[#6B7280]">${escapeHTML(formatDateJapanese(ev.date))}</span>
+                    ${statusNote}
+                  </div>
+                  <div class="text-sm font-semibold ${isSettled || !ev.included ? 'text-[#9CA3AF] line-through' : 'text-[#111827]'} truncate mt-0.5">${escapeHTML(ev.title)}</div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  ${
+                    !isSettled
+                      ? `<button type="button" class="settle-cal-event-btn h-8 px-2.5 rounded-lg bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B] text-xs font-semibold transition-colors" data-id="${escapeHTML(ev.id)}">
+                          実績記録
+                        </button>`
+                      : ''
+                  }
+                  <button type="button" class="edit-cal-amount-btn h-8 num text-sm font-semibold px-2 rounded-lg bg-[#F7F8FA] hover:bg-[#ECEFF3] flex items-center gap-1 transition-colors ${
+                    ev.included ? 'text-[#111827]' : 'text-[#9CA3AF] line-through'
+                  }" data-id="${escapeHTML(ev.id)}">
+                    <span>${formatCurrency(ev.estimatedAmount)}</span>
+                    <i data-lucide="pencil" class="w-3.5 h-3.5 pointer-events-none text-[#9CA3AF]"></i>
+                  </button>
+                  <button type="button" class="toggle-cal-include-btn w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                    ev.included
+                      ? 'text-[#0A6C3B] hover:bg-[#EFF7F2]'
+                      : 'text-[#9CA3AF] hover:bg-[#F7F8FA]'
+                  }" data-id="${escapeHTML(ev.id)}" aria-label="控除対象切替">
+                    <i data-lucide="${ev.included ? 'eye' : 'eye-off'}" class="w-4 h-4 pointer-events-none"></i>
+                  </button>
+                  <button type="button" class="del-cal-event-btn w-8 h-8 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-red-600 hover:bg-red-50 transition-colors" data-id="${escapeHTML(ev.id)}" aria-label="予定を削除">
+                    <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
+                  </button>
+                </div>
               </div>
             </div>`;
         })
         .join('')
-    : `<div class="py-4 text-sm text-[#6B7280] text-center">直近30日の出費予定はありません</div>`;
+    : `<div class="py-4 text-sm text-[#6B7280] text-center">直近30日のPrivate（ユーカリ）出費予定はありません</div>`;
 
   const miniWeekHTML = last7Days
     .map(

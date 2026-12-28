@@ -495,41 +495,64 @@ export const renderYearlyHTML = ({
         }
       </section>
 
-      <!-- Bonus Allocation Planner (Voice Consult + % Donut Chart + Actionable Integration!) -->
+      <!-- Bonus Allocation Planner & Budget vs Actual History -->
       ${(() => {
-        const bPlan = appData?.v2Settings?.bonusPlan || null;
+        const storedPlans = Array.isArray(appData?.v2Settings?.bonusPlans)
+          ? appData.v2Settings.bonusPlans
+          : appData?.v2Settings?.bonusPlan
+            ? [{ id: 'default_bonus', label: `${targetYear}年 賞与`, ...appData.v2Settings.bonusPlan }]
+            : [];
+        const activePlanId = bonusUiState?.activePlanId || storedPlans[0]?.id || null;
+        const bPlan = storedPlans.find((p) => String(p.id) === String(activePlanId)) || storedPlans[0] || null;
+        const chartView = bonusUiState?.chartView === 'actual' ? 'actual' : 'budget';
+
         const latestBonusRec = (defense.salaryRecords || [])
           .filter((r) => r.isBonus && Number(r.bonusNet || r.netPay) > 0)
           .sort((a, b) => String(b.monthKey).localeCompare(String(a.monthKey)))[0];
         const defaultBonusAmt = bPlan?.totalAmount || Number(latestBonusRec?.bonusNet || latestBonusRec?.netPay) || 200000;
         const items = Array.isArray(bPlan?.items) ? bPlan.items : [];
+        const getItemActual = (it) => {
+          const usages = Array.isArray(it.usages) ? it.usages : [];
+          if (usages.length > 0) return usages.reduce((s, u) => s + (Number(u.amount) || 0), 0);
+          return it.done ? Number(it.amount) || 0 : 0;
+        };
         const allocatedSum = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
-        const doneSum = items.filter((it) => it.done).reduce((s, it) => s + (Number(it.amount) || 0), 0);
-        const doneCount = items.filter((it) => it.done).length;
-        const unallocated = (bPlan?.totalAmount || 0) - allocatedSum;
+        const actualSum = items.reduce((s, it) => s + getItemActual(it), 0);
+        const bonusTotal = Number(bPlan?.totalAmount) || allocatedSum || 0;
+        const unallocated = bonusTotal - allocatedSum;
+        const remainingToSpend = bonusTotal - actualSum;
+        const execPct = bonusTotal > 0 ? Math.min(100, Math.round((actualSum / bonusTotal) * 100)) : 0;
 
         const pieColors = ['#0A6C3B', '#2563EB', '#D97706', '#7C3AED', '#E11D48', '#0891B2', '#4F46E5'];
 
-        // Build clean SVG Donut Chart (% based)
+        // Build clean SVG Donut Chart (% based, toggleable between 予算 vs 実績!)
         let donutChartHTML = '';
-        if (items.length > 0 && allocatedSum > 0) {
+        if (items.length > 0 && (allocatedSum > 0 || actualSum > 0)) {
           const R = 42;
           const C = 2 * Math.PI * R;
+          const denom = chartView === 'actual' ? actualSum : allocatedSum;
           let accPct = 0;
-          const segmentsSVG = items
-            .map((it, idx) => {
-              const frac = (Number(it.amount) || 0) / allocatedSum;
-              const dashLen = frac * C;
-              const offset = -accPct * C;
-              accPct += frac;
-              const col = pieColors[idx % pieColors.length];
-              return `<circle cx="56" cy="56" r="${R}" fill="none" stroke="${col}" stroke-width="15" stroke-dasharray="${dashLen.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 56 56)"/>`;
-            })
-            .join('');
+          const segmentsSVG = denom > 0
+            ? items
+                .map((it, idx) => {
+                  const val = chartView === 'actual' ? getItemActual(it) : Number(it.amount) || 0;
+                  if (val <= 0) return '';
+                  const frac = val / denom;
+                  const dashLen = frac * C;
+                  const offset = -accPct * C;
+                  accPct += frac;
+                  const col = pieColors[idx % pieColors.length];
+                  return `<circle cx="56" cy="56" r="${R}" fill="none" stroke="${col}" stroke-width="15" stroke-dasharray="${dashLen.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 56 56)"/>`;
+                })
+                .join('')
+            : '';
 
           const legendHTML = items
             .map((it, idx) => {
-              const pct = Math.round(((Number(it.amount) || 0) / allocatedSum) * 100);
+              const budgetVal = Number(it.amount) || 0;
+              const actualVal = getItemActual(it);
+              const val = chartView === 'actual' ? actualVal : budgetVal;
+              const pct = denom > 0 ? Math.round((val / denom) * 100) : 0;
               const col = pieColors[idx % pieColors.length];
               return `
                 <div class="flex items-center justify-between gap-2 text-xs">
@@ -542,23 +565,48 @@ export const renderYearlyHTML = ({
             })
             .join('');
 
-          const donePct = bPlan.totalAmount > 0 ? Math.min(100, Math.round((doneSum / bPlan.totalAmount) * 100)) : 0;
-
           donutChartHTML = `
-            <div class="flex items-center gap-4 pt-1">
-              <div class="relative w-28 h-28 shrink-0">
-                <svg viewBox="0 0 112 112" class="w-28 h-28" role="img" aria-label="ボーナス配分の円グラフ">
-                  <circle cx="56" cy="56" r="${R}" fill="none" stroke="#F1F3F5" stroke-width="15"/>
-                  ${segmentsSVG}
-                </svg>
-                <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                  <span class="text-xs text-[#6B7280] leading-none">実行済</span>
-                  <span class="num text-base font-bold text-[#111827] mt-0.5 leading-none">${donePct}%</span>
-                  <span class="num text-xs text-[#6B7280] mt-0.5 leading-none">${doneCount}/${items.length}</span>
+            <div class="space-y-3 pt-1">
+              <div class="flex items-center justify-between gap-2">
+                <div class="inline-flex bg-[#F7F8FA] p-1 rounded-xl">
+                  <button type="button" class="bonus-chart-view-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${chartView === 'budget' ? 'bg-white text-[#111827] shadow-xs' : 'text-[#6B7280]'}" data-view="budget">予算の割合</button>
+                  <button type="button" class="bonus-chart-view-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${chartView === 'actual' ? 'bg-white text-[#0A6C3B] shadow-xs' : 'text-[#6B7280]'}" data-view="actual">実績の割合</button>
+                </div>
+                <span class="num text-xs font-semibold ${remainingToSpend < 0 ? 'text-red-600' : 'text-[#6B7280]'}">
+                  ${remainingToSpend >= 0 ? `未消化 ${formatCurrency(remainingToSpend)}` : `${formatCurrency(Math.abs(remainingToSpend))} 超過`}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-4">
+                <div class="relative w-28 h-28 shrink-0">
+                  <svg viewBox="0 0 112 112" class="w-28 h-28" role="img" aria-label="ボーナス予算・実績の円グラフ">
+                    <circle cx="56" cy="56" r="${R}" fill="none" stroke="#F1F3F5" stroke-width="15"/>
+                    ${segmentsSVG}
+                  </svg>
+                  <div class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                    <span class="text-xs text-[#6B7280] leading-none">${chartView === 'actual' ? '実績消化' : '実行率'}</span>
+                    <span class="num text-base font-bold text-[#111827] mt-0.5 leading-none">${execPct}%</span>
+                    <span class="num text-xs text-[#6B7280] mt-0.5 leading-none">${chartView === 'actual' && actualSum === 0 ? '未記録' : `${Math.round(actualSum / 10000)}万`}</span>
+                  </div>
+                </div>
+                <div class="flex-1 min-w-0 space-y-1.5">
+                  ${legendHTML}
                 </div>
               </div>
-              <div class="flex-1 min-w-0 space-y-1.5">
-                ${legendHTML}
+
+              <div class="grid grid-cols-3 gap-2 bg-[#F7F8FA] rounded-2xl p-3 text-center">
+                <div>
+                  <div class="text-xs text-[#6B7280]">ボーナス額</div>
+                  <div class="num text-xs font-bold text-[#111827] mt-0.5">${formatCurrency(bonusTotal)}</div>
+                </div>
+                <div>
+                  <div class="text-xs text-[#6B7280]">使った実績</div>
+                  <div class="num text-xs font-bold text-[#0A6C3B] mt-0.5">${formatCurrency(actualSum)}</div>
+                </div>
+                <div>
+                  <div class="text-xs text-[#6B7280]">残り枠</div>
+                  <div class="num text-xs font-bold ${remainingToSpend < 0 ? 'text-red-600' : 'text-[#111827]'} mt-0.5">${formatCurrency(remainingToSpend)}</div>
+                </div>
               </div>
             </div>`;
         }
@@ -566,12 +614,64 @@ export const renderYearlyHTML = ({
         const isBonusRec = Boolean(bonusUiState?.isRecording);
         const isBonusLoading = Boolean(bonusUiState?.isLoading);
 
+        // Selector pills for multiple bonuses (summer, winter, past years...)
+        const planTabsHTML = `
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+            ${storedPlans
+              .map((p) => {
+                const isAct = bPlan && String(p.id) === String(bPlan.id);
+                return `<button type="button" class="select-bonus-plan-btn shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  isAct ? 'bg-[#111827] text-white' : 'bg-[#F7F8FA] text-[#4B5563] hover:bg-[#ECEFF3]'
+                }" data-id="${escapeHTML(p.id)}">${escapeHTML(p.label || '賞与')}</button>`;
+              })
+              .join('')}
+            <button type="button" id="new-bonus-plan-btn" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B] inline-flex items-center gap-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>新しい賞与</span>
+            </button>
+          </div>`;
+
+        // History overview table when 2+ bonuses exist
+        const historySummaryHTML =
+          storedPlans.length >= 2
+            ? `<details class="pt-3 border-t border-[#F1F3F5] group">
+                <summary class="flex items-center justify-between cursor-pointer text-xs font-semibold text-[#374151]">
+                  <span>過去のボーナス実績一覧（${storedPlans.length}回分）</span>
+                  <i data-lucide="chevron-down" class="w-4 h-4 text-[#9CA3AF] transition-transform group-open:rotate-180"></i>
+                </summary>
+                <div class="mt-2.5 divide-y divide-[#F1F3F5]">
+                  ${storedPlans
+                    .map((p) => {
+                      const pItems = Array.isArray(p.items) ? p.items : [];
+                      const pTotal = Number(p.totalAmount) || 0;
+                      const pActual = pItems.reduce((s, it) => s + getItemActual(it), 0);
+                      const pSaveActual = pItems
+                        .filter((it) => /貯蓄|防衛|投資|NISA|クッション/.test(String(it.name || '')))
+                        .reduce((s, it) => s + getItemActual(it), 0);
+                      const pSavePct = pTotal > 0 ? Math.round((pSaveActual / pTotal) * 100) : 0;
+                      return `
+                        <button type="button" class="select-bonus-plan-btn w-full text-left py-2.5 flex items-center justify-between gap-2 hover:bg-[#F7F8FA] rounded-lg px-1" data-id="${escapeHTML(p.id)}">
+                          <div class="min-w-0">
+                            <div class="text-xs font-bold text-[#111827] truncate">${escapeHTML(p.label || '賞与')}</div>
+                            <div class="text-xs text-[#6B7280] num">手取 ${formatCurrency(pTotal)} / 貯蓄・投資 ${pSavePct}%</div>
+                          </div>
+                          <div class="text-right shrink-0">
+                            <div class="num text-xs font-bold text-[#0A6C3B]">実績 ${formatCurrency(pActual)}</div>
+                            <div class="num text-xs text-[#6B7280]">${pTotal > 0 ? Math.round((pActual / pTotal) * 100) : 0}% 消化</div>
+                          </div>
+                        </button>`;
+                    })
+                    .join('')}
+                </div>
+              </details>`
+            : '';
+
         return `
-      <section class="card-surface p-5 space-y-4" aria-label="ボーナスの使い道・予算割り振り">
+      <section class="card-surface p-5 space-y-4" aria-label="ボーナスの使い道・予算と実績">
         <div class="flex items-center justify-between gap-2">
           <div>
-            <h3 class="text-sm font-bold text-[#111827]">ボーナスの使い道・割り振り</h3>
-            <p class="text-xs text-[#6B7280] mt-0.5">声やメモで相談→実行タスク・家計簿へ反映</p>
+            <h3 class="text-sm font-bold text-[#111827]">ボーナスの使い道・予算 vs 実績</h3>
+            <p class="text-xs text-[#6B7280] mt-0.5">各ボーナスの配分予算と実際の使用履歴を記録・見返し</p>
           </div>
           ${
             items.length > 0
@@ -581,6 +681,8 @@ export const renderYearlyHTML = ({
               : ''
           }
         </div>
+
+        ${planTabsHTML}
 
         <form id="bonus-plan-gen-form" class="space-y-2.5">
           <div class="grid grid-cols-12 gap-2">
@@ -625,27 +727,68 @@ export const renderYearlyHTML = ({
                 <div class="divide-y divide-[#F1F3F5]">
                   ${items
                     .map((it, idx) => {
-                      const pct = allocatedSum > 0 ? Math.round(((Number(it.amount) || 0) / allocatedSum) * 100) : 0;
+                      const budgetVal = Number(it.amount) || 0;
+                      const actualVal = getItemActual(it);
+                      const usages = Array.isArray(it.usages) ? it.usages : [];
+                      const budgetPct = allocatedSum > 0 ? Math.round((budgetVal / allocatedSum) * 100) : 0;
+                      const fillPct = budgetVal > 0 ? Math.min(100, Math.round((actualVal / budgetVal) * 100)) : 0;
+                      const isOver = actualVal > budgetVal && budgetVal > 0;
+                      const remainVal = budgetVal - actualVal;
                       const col = pieColors[idx % pieColors.length];
                       return `
-                    <div class="py-3 flex items-center justify-between gap-2">
-                      <label class="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
-                        <input type="checkbox" class="bonus-item-done w-4 h-4 mt-1 rounded text-[#0A6C3B] shrink-0" data-id="${escapeHTML(it.id)}" ${it.done ? 'checked' : ''}>
-                        <div class="min-w-0 flex-1">
-                          <div class="flex items-center gap-1.5">
-                            <span class="w-2 h-2 rounded-full shrink-0" style="background:${col}"></span>
-                            <span class="text-sm font-semibold ${it.done ? 'line-through text-[#9CA3AF]' : 'text-[#111827]'} truncate">${escapeHTML(it.name)}</span>
+                    <div class="py-3 space-y-2">
+                      <div class="flex items-start justify-between gap-2">
+                        <label class="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                          <input type="checkbox" class="bonus-item-done w-4 h-4 mt-1 rounded text-[#0A6C3B] shrink-0" data-id="${escapeHTML(it.id)}" ${it.done ? 'checked' : ''}>
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                              <span class="w-2 h-2 rounded-full shrink-0" style="background:${col}"></span>
+                              <span class="text-sm font-semibold ${it.done ? 'line-through text-[#9CA3AF]' : 'text-[#111827]'} truncate">${escapeHTML(it.name)}</span>
+                            </div>
+                            <div class="text-xs text-[#6B7280] num mt-0.5">
+                              予算 ${formatCurrency(budgetVal)}（${budgetPct}%） / 実績 <strong class="${isOver ? 'text-red-600' : 'text-[#0A6C3B]'}">${formatCurrency(actualVal)}</strong>${remainVal !== 0 ? `（${remainVal > 0 ? `残${formatCurrency(remainVal)}` : `${formatCurrency(Math.abs(remainVal))}超過`}）` : '（完了）'}
+                            </div>
                           </div>
-                          <div class="text-xs text-[#6B7280] mt-0.5 leading-snug">${pct}%${it.note ? ` ・ ${escapeHTML(it.note)}` : ''}</div>
+                        </label>
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button type="button" class="open-bonus-usage-btn px-2.5 py-1.5 rounded-lg bg-[#EFF7F2] hover:bg-[#E2F2E8] text-[#0A6C3B] text-xs font-semibold" data-id="${escapeHTML(it.id)}">
+                            + 実績
+                          </button>
+                          <button type="button" class="edit-bonus-item-btn p-1.5 rounded-lg bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#6B7280]" data-id="${escapeHTML(it.id)}" aria-label="予算額を編集">
+                            <i data-lucide="pencil" class="w-3.5 h-3.5 pointer-events-none"></i>
+                          </button>
+                          <button type="button" class="del-bonus-item-btn text-[#9CA3AF] hover:text-red-600 p-1.5" data-id="${escapeHTML(it.id)}" aria-label="削除">
+                            <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
+                          </button>
                         </div>
-                      </label>
-                      <div class="flex items-center gap-1 shrink-0">
-                        <button type="button" class="edit-bonus-item-btn num text-sm font-semibold px-2.5 py-1.5 rounded-lg bg-[#F7F8FA] hover:bg-[#ECEFF3] text-[#111827]" data-id="${escapeHTML(it.id)}">
-                          ${formatCurrency(it.amount)}
-                        </button>
-                        <button type="button" class="del-bonus-item-btn text-[#9CA3AF] hover:text-red-600 p-1.5" data-id="${escapeHTML(it.id)}" aria-label="削除">
-                          <i data-lucide="x" class="w-4 h-4 pointer-events-none"></i>
-                        </button>
+                      </div>
+                      <div class="pl-6 space-y-1.5">
+                        <div class="w-full h-1.5 bg-[#F1F3F5] rounded-full overflow-hidden">
+                          <div class="h-full rounded-full transition-all" style="width:${fillPct}%; background:${isOver ? '#DC2626' : col}"></div>
+                        </div>
+                        ${
+                          usages.length > 0
+                            ? `<div class="space-y-1 pt-0.5">
+                                ${usages
+                                  .map(
+                                    (u) => `
+                                  <div class="flex items-center justify-between gap-2 text-xs bg-[#F7F8FA] rounded-lg px-2.5 py-1.5">
+                                    <span class="text-[#4B5563] truncate">
+                                      <span class="num text-[#9CA3AF] mr-1.5">${escapeHTML((u.date || '').slice(5).replace('-', '/'))}</span>
+                                      ${escapeHTML(u.memo || it.name)}
+                                    </span>
+                                    <span class="flex items-center gap-1.5 shrink-0">
+                                      <span class="num font-semibold text-[#111827]">${formatCurrency(u.amount)}</span>
+                                      <button type="button" class="del-bonus-usage-btn text-[#9CA3AF] hover:text-red-600" data-item-id="${escapeHTML(it.id)}" data-usage-id="${escapeHTML(u.id)}" aria-label="実績を削除">
+                                        <i data-lucide="x" class="w-3.5 h-3.5 pointer-events-none"></i>
+                                      </button>
+                                    </span>
+                                  </div>`
+                                  )
+                                  .join('')}
+                              </div>`
+                            : ''
+                        }
                       </div>
                     </div>`;
                     })
@@ -659,7 +802,7 @@ export const renderYearlyHTML = ({
                   <button type="submit" class="col-span-3 bg-[#111827] hover:bg-[#1F2937] text-white py-2.5 rounded-xl text-xs font-semibold">追加</button>
                 </form>
 
-                <!-- Actionable Execution Bar: Turn Plan Into Real Tasks & Budget Entries! -->
+                <!-- Actionable Execution Bar -->
                 <div class="pt-3 border-t border-[#F1F3F5] space-y-2">
                   <div class="text-xs font-medium text-[#6B7280]">決めた配分をそのまま実行にうつす</div>
                   <div class="grid grid-cols-2 gap-2">
@@ -673,8 +816,9 @@ export const renderYearlyHTML = ({
                     </button>
                   </div>
                 </div>
+                ${historySummaryHTML}
               </div>`
-            : ''
+            : historySummaryHTML
         }
       </section>`;
       })()}
