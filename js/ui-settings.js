@@ -55,7 +55,6 @@ export const renderSettingsHTML = ({ appData, currentUser, showMoMDiff, isGasSyn
           <span>三井住友カード CSVを選択して照合</span>
         </button>
       </div>
-      <input type="file" id="csv-file-input" accept=".csv" class="hidden">
     </section>
 
     <!-- 2. GAS Automation -->

@@ -54,6 +54,9 @@
 
     <nav id="nav" class="bg-white/95 backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.05)] w-full px-2 pt-2 pb-safe flex justify-between items-end z-20 shrink-0 relative overflow-visible" aria-label="メインナビゲーション"></nav>
     <aside id="modals" class="relative z-50" aria-label="モーダル"></aside>
+    <!-- Persistent file inputs outside dynamic tab innerHTML so OS file picker return never drops change events -->
+    <input type="file" id="payslip-pdf-input" accept="application/pdf,.pdf" multiple class="hidden">
+    <input type="file" id="csv-file-input" accept=".csv" class="hidden">
   </div>
 
   <script type="module" src="./js/app.js"></script>

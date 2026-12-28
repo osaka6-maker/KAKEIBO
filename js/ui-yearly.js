@@ -388,7 +388,6 @@ export const renderYearlyHTML = ({
             <i data-lucide="file-up" class="w-4 h-4"></i>
             <span>PDF読込</span>
           </button>
-          <input type="file" id="payslip-pdf-input" accept="application/pdf,.pdf" multiple class="hidden">
         </div>
       </section>
 

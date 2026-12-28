@@ -106,6 +106,7 @@ let lastWidgetSyncHash = '';
 let lastWidgetSyncAtLabel = '';
 let lastSeenDateStr = formatDate(new Date());
 let isCreatingWidgetToken = false;
+let isFilePickerOpen = false;
 let currentMocchiComment = null;
 let mocchiBubbleVisible = true;
 let mocchiAutoHideTimer = null;
@@ -1801,15 +1802,25 @@ const syncTodoistShoppingList = async ({ silent = false } = {}) => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
+    if (isFilePickerOpen) {
+      setTimeout(() => { isFilePickerOpen = false; }, 1500);
+      return;
+    }
     const todayStr = formatDate(new Date());
-    if (todayStr !== lastSeenDateStr) {
+    const dateChanged = todayStr !== lastSeenDateStr;
+    if (dateChanged) {
       lastSeenDateStr = todayStr;
       viewCycleDate = new Date();
       selectedCalendarDate = todayStr;
     }
     if (currentUser && appData) {
-      updateView();
       syncPixelWidgetSummary(getCurrentSummary(), true).catch(() => {});
+      if (dateChanged) {
+        updateView();
+      } else if (activeTab === 'home' && !isAnyModalOpen()) {
+        refreshMocchiComment();
+        updateView();
+      }
     }
     if (activeTab === 'todo') {
       syncTodoistShoppingList({ silent: true });
@@ -2386,7 +2397,11 @@ document.body.addEventListener('click', async (e) => {
     updateView();
     return;
   }
-  if (e.target.closest('#trigger-csv-import-btn')) { document.getElementById('csv-file-input')?.click(); return; }
+  if (e.target.closest('#trigger-csv-import-btn')) {
+    isFilePickerOpen = true;
+    document.getElementById('csv-file-input')?.click();
+    return;
+  }
   if (e.target.closest('#close-csv-modal')) { modalState.importCsv = { isOpen: false, items: [], filter: 'new' }; renderModals(); return; }
   const csvFilterBtn = e.target.closest('.csv-filter-btn');
   if (csvFilterBtn) { modalState.importCsv.filter = csvFilterBtn.dataset.filter; renderModals(); return; }
@@ -2759,8 +2774,14 @@ document.body.addEventListener('click', async (e) => {
     return;
   }
 
+  if (e.target.id === 'ai-camera-input') {
+    isFilePickerOpen = true;
+    return;
+  }
+
   // Payslip PDF Import Triggers & Apply
   if (e.target.closest('#trigger-payslip-pdf-btn')) {
+    isFilePickerOpen = true;
     document.getElementById('payslip-pdf-input')?.click();
     return;
   }
@@ -3352,8 +3373,15 @@ document.body.addEventListener('change', async (e) => {
   }
 
   if (e.target.id === 'payslip-pdf-input') {
+    isFilePickerOpen = false;
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+    const triggerBtn = document.getElementById('trigger-payslip-pdf-btn');
+    const origBtnHTML = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.innerHTML = '<span>読込中...</span>';
+    }
     try {
       const parsedList = [];
       for (const f of files) {
@@ -3373,6 +3401,12 @@ document.body.addEventListener('change', async (e) => {
     } catch (err) {
       e.target.value = '';
       showAlert(`PDFの読み取りに失敗しました: ${err.message || err}`);
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.innerHTML = origBtnHTML;
+        refreshIcons();
+      }
     }
     return;
   }
@@ -3652,7 +3686,7 @@ document.body.addEventListener(
     const tgt = e.target;
     if (
       tgt.closest('input, textarea, select, [data-no-tab-swipe], .overflow-x-auto, svg') ||
-      !tgt.closest('#main-content')
+      !tgt.closest('#main')
     ) {
       tabSwipeStart = null;
       return;
@@ -3683,18 +3717,10 @@ document.body.addEventListener(
     activeTab = MAIN_SWIPE_TABS[nextIdx];
     if (activeTab === 'home') refreshMocchiComment();
     updateView();
-    const mainEl = document.getElementById('main-content');
-    if (mainEl) mainEl.scrollTop = 0;
+    const tabEl = document.getElementById(`tab-${activeTab}`);
+    if (tabEl) tabEl.scrollTop = 0;
   },
   { passive: true }
 );
-
-// Refresh Mocchi's comment whenever the user reopens/returns to the app
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && appData) {
-    refreshMocchiComment();
-    if (activeTab === 'home') updateView();
-  }
-});
 
 refreshIcons();
